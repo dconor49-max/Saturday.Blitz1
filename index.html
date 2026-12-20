@@ -266,39 +266,6 @@ function outlook(d,seeds){
  }
  return h+'</section>'
 }
-let cleats=new Map(),wearTime=0
-function scuff(x,y,amount){
- if(!(x>=0&&x<100&&y>=0&&y<53.3))return
- const key=Math.floor(x)*54+Math.floor(y)
- cleats.set(key,Math.min(18,(cleats.get(key)||0)+amount))
-}
-function wearStep(dt){
- if(!['pass','flight','run','trick','handoff','returnAir'].includes(phase)||wrap)return
- wearTime+=dt
- if(wearTime<.15)return
- wearTime%=.15
- for(const p of players)if(!p.hurdle)scuff(p.x,p.y,p===carrier?3:p.engaged?2:1)
-}
-function wornGrass(from){
- g.save()
- for(const [key,amount] of cleats){
- const x=Math.floor(key/54),y=key%54
- if(x<from||x>cam+65)continue
- const [cx,cy]=ground(x+.5,y+.5),k=scaleAt(x+.5)
- if(cx<-k||cx>1440+k||cy>900+k)continue
- const depth=Math.min(1,amount*(snow?.19:rain?.15:.075))
- g.globalAlpha=.05+depth*.48
- const dirt=snow?'#3b5844':rain?'#36291c':'#9c8048'
- if(amount>=3)oval(cx,cy,k*(.23+.55*depth),k*(.12+.31*depth),dirt)
- g.globalAlpha=.2+depth*.52
- for(let j=0;j<Math.min(9,amount+1);j++){
- const a=cx+k*(sin(key*71+j*43)*.39),b=cy+k*cos(key*37+j*13)*.24
- stroke(a,b,a+k*.05,b-k*(.065+.12*depth),j%3?dirt:snow?'#617961':rain?'#755432':'#55422a',Math.max(.65,k*.058))
- }
- }
- g.restore()
-}
-
 function leagueCalendar(d){
  d.polls={}
  d.expanded=true;d.games=[];d.rounds=[]
@@ -599,71 +566,13 @@ function weatherLighting(){
   rect(0,0,1440,900,'#dc9b6111');glow(100,110,920,'#ffe0b51e')
  }else if(rain)rect(0,0,1440,900,'#34465b20')
  if(snow)flakes()
- if(rain)for(let i=0;i<390;i++){
+ if(rain){g.beginPath();for(let i=0;i<200;i++){
   let x=(i*97.13+stamp*(110+i%30))%1480-20,y=(i*221.91+stamp*(620+i%160))%920
-  stroke(x,y,x-6,y-17-i%9,'#cae6f65b',i%5===0?1.8:1)
+  g.moveTo(x,y);g.lineTo(x-6,y-17-i%9)
+ }g.strokeStyle='#cae6f65b';g.lineWidth=1.25;g.stroke()
  }
 }
 
-// Cached atmospheric sky: layered fractal vapor, warm directional light,
-// horizon scattering, and weather-specific cloud cover. No per-frame noise.
-let skyCache=null,skyKey=''
-function atmosphere(){
- const key=lighting+':'+rain+':'+snow
- if(skyCache&&key===skyKey)return skyCache
- const c=document.createElement('canvas');c.width=960;c.height=480
- const b=c.getContext('2d'),r=noiseStream(62013)
- let im=b.createImageData(960,480)
- if(!im?.data)return null
- const grids=[7,15,33,73,173].map(n=>({n,a:Float32Array.from({length:(n+1)*(n+1)},()=>r())}))
- function noise(x,y,g){
-  let n=g.n,xx=clamp(x,0,.99999)*n,yy=clamp(y,0,.99999)*n,ix=Math.floor(xx),iy=Math.floor(yy)
-  let u=xx-ix,v=yy-iy;u=u*u*(3-2*u);v=v*v*(3-2*v)
-  let i=iy*(n+1)+ix,a=g.a
-  return (a[i]*(1-u)+a[i+1]*u)*(1-v)+(a[i+n+1]*(1-u)+a[i+n+2]*u)*v
- }
- const night=lighting==='night',dusk=lighting==='sunset',overcast=rain||snow
- let top=night?[9,22,48]:dusk?[78,113,173]:overcast?[113,139,160]:[34,108,182]
- let horizon=night?[74,95,129]:dusk?[240,195,164]:overcast?[207,219,224]:[227,240,248]
- let shade=night?[30,46,72]:dusk?[124,102,144]:overcast?[124,144,161]:[136,160,184]
- let bright=night?[96,116,145]:dusk?[251,216,184]:overcast?[214,223,228]:[255,250,237]
- const f=(x,y)=>grids.reduce((a,g,i)=>a+noise(x,y,g)*[.48,.25,.14,.08,.05][i],0)
- for(let y=0;y<480;y++)for(let x=0;x<960;x++){
-  let t=y/479,xx=x/959,haze=t**1.35
-  let layer=.035+.29*t+.66*t*t
-  let warp=.055*(noise(xx,layer,grids[1])-.5),n=f(xx+warp,layer),a=f(xx+warp-.012,layer-.024)
-  let wisps=clamp((noise(xx,layer*.18,grids[2])-.54)*.48,0,.15)
-  let rim=clamp((n-a)*4.6,0,1)
-  let threshold=overcast?.39:dusk?.51:.535
-  let mass=smoothPose(clamp((n-threshold+.045)*6.8,0,1))
-  let light=clamp(.50+(n-a)*3.7+rim*.25-(n-threshold)*.42,0,1)
-  let vapor=clamp(mass*.94+wisps,0,1)*(1-t*.26)
-  let sun=Math.exp(-Math.hypot((xx-.19)*1.6,(t-(dusk?.72:.32))*1.1)*5)*(night?0:dusk?1:.48)
-  let i=(y*960+x)*4
-  for(let k=0;k<3;k++){
-   let base=top[k]*(1-haze)+horizon[k]*haze
-   base=base*(1-sun*.21)+[255,232,188][k]*sun*.21
-   let cloud=shade[k]*(1-light)+bright[k]*light
-   im.data[i+k]=base*(1-vapor)+cloud*vapor
-  }
-  im.data[i+3]=255
- }
- b.putImageData(im,0,0)
- if(!overcast){
- const sx=182,sy=night?115:dusk?345:154,halo=b.createRadialGradient(sx,sy,3,sx,sy,night?62:142)
- halo.addColorStop(0,night?'#ebf5ffe0':'#fffbece6');halo.addColorStop(.18,night?'#bcd9ff35':'#ffebbc66');halo.addColorStop(1,'#ffeac500')
- b.fillStyle=halo;b.fillRect(0,0,960,480);b.fillStyle=night?'#d6e0e9':'#fffceb';b.beginPath();b.arc(sx,sy,night?7:10,0,7);b.fill()
- }
- if(night&&!overcast)for(let j=0;j<100;j++){let x=r()*960,y=r()*225;b.fillStyle='rgba(220,234,255,'+(.17+r()*.45)+')';b.fillRect(x,y,r()<.1?1.6:.85,.9)}
- skyKey=key;skyCache=c;return c
-}
-function drawAtmosphere(){
- let sky=atmosphere()
- if(sky)g.drawImage(sky,0,80,1440,Math.max(125,Y(142)-62))
- else fade(0,0,1440,660,...skyColors())
-}
-
-</script><script>
 const C=document.querySelector('canvas'),ctx=C.getContext('2d'),clamp=(x,a,b)=>Math.max(a,Math.min(x,b)),rand=Math.random
 const lengths=[1,2,3,5,10,15]
 let preferredMinutes=2,QUARTER_SECONDS=120,LATE_HALF_SECONDS=16,tryTwo=false
@@ -786,9 +695,9 @@ function returnStep(dt){
 }
 
 function start(){
- cleats=new Map();wearTime=0;showIntro=0;stormAt=null;returns=null
+ showIntro=0;stormAt=null;returns=null
  tryTwo=false;resetStadiumShow();quarterRules(onlineActive()?120:gloryHighSchool()?60:preferredMinutes*60);sound('opener')
- resetStats();film=[];loadScouting();setWeather();grassTiles=null;hostId=null;roster.clear()
+ resetStats();film=[];loadScouting();setWeather();roster.clear()
  H=onlineActive()?onlineTeamInfo(0):gloryHighSchool()?highSchools[home]:teams[home];A=onlineActive()?onlineTeamInfo(1):gloryHighSchool()?highSchools[away]:teams[away];U=side?A:H;D=side?H:A
  if(leagueGame)U={...U,off:Math.round(positions.reduce((sum,pos)=>sum+starter(pos).ov,0)/11)}
  score=[0,0];time=QUARTER_SECONDS;q=1;gameClockRunning=deadPlayClock=warningDone=warningPending=false;timeouts=cpuTimeouts=3;pendingDown=false;play=0;cam=20;lane=26;zoom=1;fx=[];freeze=shake=0;paused=false;keys={}
@@ -1070,7 +979,7 @@ function step(dt){
  for(let p of fx){p.x+=p.v*dt;p.y+=p.w*dt;p.w+=dt*530;p.life-=dt}
  fx=fx.filter(p=>p.life>0)
  if(phase==='desk'||phase=='menu'||phase=='final')return
- wearStep(dt);if(returns)return returnStep(dt)
+ if(returns)return returnStep(dt)
  let live=phase=='flight'&&air.t>0,run=phase=='run',focus=gloryFocus()||(gloryGame&&glorySnap&&phase==='pass'&&glory.pos!=='QB'?gloryPlayer():(ball||qb))
  let ease=1-Math.exp(-(run?7.6:5)*dt)
  cam+=((focus.x-(live?Math.min(3,air.t*6):run?.45:0))-cam)*ease
@@ -1832,7 +1741,7 @@ function challenge(d){
   if(p.grapple)p.grapple.grapple=null
   p.grapple=null;p.engaged=p.screening=false
  }
- scuff(c.x,c.y,10);scuff(d.x,d.y,6);wrap={d,c,side,massive,age:0,x:c.x,y:c.y,dx:d.x,dy:d.y,drift,
+ wrap={d,c,side,massive,age:0,x:c.x,y:c.y,dx:d.x,dy:d.y,drift,
   offset:clamp(dx*.5,-.68,.68),
   gain:carry,
   label:fumble?'FUMBLE LOST':sack?'SACK':massive?'BIG HIT':'TACKLED',fumble}
@@ -2642,6 +2551,29 @@ function buildBowl(prep=false){
  panels.sort((a,b)=>b.depth-a.depth||b.level-a.level)
  return {levels,rings,panels,outer:levels.at(-1)}
 }
+// Two rows per cached strip for the far stands. Keep nearby fans individual.
+const crowdBands=new Map()
+function farSection(p,q,k){
+ const [a,b,c,d]=q,w=c[0]-d[0]
+ if(Math.abs(w)<6||Math.abs(c[1]-d[1])>Math.abs(w)*.6)return false
+ const count=Math.min(40,Math.max(4,Math.round(p.width/.66)))
+ const frame=(Math.floor(stamp*4)+p.i+p.level)%4
+ const key=count*4+frame
+ let img=crowdBands.get(key)
+ if(!img){
+  img=pixelSheet(count*10,30)
+  const b=img.getContext('2d'),rng=noiseStream(91+count)
+  for(let j=0;j<count*2;j++){
+   const v=Math.floor(rng()*48)
+   b.drawImage(bleachers[(frame+j)%4],v%8*40,Math.floor(v/8)*60,40,60,j%count*10,Math.floor(j/count)*11,11,18)
+  }
+  crowdBands.set(key,img)
+ }
+ const h=Math.max(3,Math.abs(d[1]-a[1])+k*.86)
+ g.save();g.transform(w/img.width,(c[1]-d[1])/img.width,0,h/30,d[0],d[1]-h)
+ g.drawImage(img,0,0);g.restore()
+ return true
+}
 function drawBowlPanel(p,from){
  if(p.farX<from)return
  const q=p.screen
@@ -2661,6 +2593,11 @@ function drawBowlPanel(p,from){
   return
  }
  // Actual terraced treads are projected separately from the standing fans.
+ const kFar=scaleAt(p.depth)
+ if(kFar<13&&!p.student&&!H.prep&&!waveHeight(p.fans[0]?.along||0)){
+  polygon(q,'#495364')
+  if(farSection(p,q,kFar))return
+ }
  polygon(q,p.student?H.c:'#79868c')
  let [a,b,c,d]=q
  let lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]
@@ -2694,74 +2631,27 @@ function drawBowlPanel(p,from){
  stroke(...q[3],...q[2],'#273d4d',1.15)
 
 }
-// Campus geography is stable across a game. Each urban venue has a distinct
-// seeded townscape well beyond the outer stadium rim, in real field coordinates.
-const urbanVenues=new Set(['PT','IV','LC','CU','GT'])
-let cityKey=null,cityBlocks=[]
-function cityFor(id){
- if(!urbanVenues.has(id))return []
- if(cityKey===id)return cityBlocks
- let seed=id.charCodeAt(0)*103+id.charCodeAt(1)*99,r=noiseStream(seed)
- let blocks=[]
- for(let layer=0;layer<2;layer++){
-  let x=255-layer*48,y=-170+r()*14
-  while(y<220){
-   let width=6+r()*14,depth=8+r()*16
-   let center=layer===1?24:layer===2?57:0
-   let cluster=Math.exp(-(((y-center)/69)**2))
-   let height=13+r()*13+cluster*(7+r()*14)
-   if(r()<.16)height+=11+cluster*10
-   blocks.push({x:x+r()*10,y,w:width,d:depth,h:height,layer,tone:r(),roof:r(),seed:Math.floor(r()*100000)})
-   y+=width+7+r()*13
-  }
- }
- cityKey=id;cityBlocks=blocks.sort((a,b)=>b.x-a.x);return cityBlocks
-}
-function drawCity(){
- let nightView=lighting==='night',dusk=lighting==='sunset',haze=rain||snow
- for(let b of cityFor(H.id)){
-  let w=b.w, x=b.x,y=b.y,h=b.h
-  let f0=ground(x,y,0),f1=ground(x,y+w,0),t0=ground(x,y,h),t1=ground(x,y+w,h)
-  if(Math.max(f1[0],t1[0])<0||Math.min(f0[0],t0[0])>1440||Math.min(t0[1],t1[1])>270)continue
-  let sideY=y+w/2<lane?y+w:y
-  let p0=ground(x,sideY,0),p1=ground(x+b.d,sideY,0),p2=ground(x+b.d,sideY,h),p3=ground(x,sideY,h)
-  let shade=(nightView?47:dusk?100:109)+(2-b.layer)*12+b.tone*21+(haze?10:0)
-  const tint=[[ -23,12,38],[18,2,-11],[-21,23,23],[7,6,27],[17,16,9],[-10,8,31]][b.seed%6]
-  let col=v=>'rgb('+tint.map(a=>Math.round(shade+v+a*(haze?.4:1))).join(',')+')'
-  polygon([p0,p1,p2,p3],col(-15))
-  polygon([t0,t1,f1,f0],col(0))
-  polygon([t0,t1,ground(x+b.d,y+w,h),ground(x+b.d,y,h)],col(13))
-  const trim=['#66d7ff','#ffb476','#69ead9','#dba2ff'][b.seed%4]
-  if(b.roof>.36)stroke(...t0,...t1,nightView?trim:'#edf6ff88',nightView?1.65:.85)
-  for(let j=1;j<4;j++)stroke(...ground(x,y+w*j/4,0),...ground(x,y+w*j/4,h),'#13264527',.8)
-  let floors=Math.floor(h/4.2),cols=Math.max(2,Math.floor(w/3))
-  let r=noiseStream(b.seed)
-  for(let row=0;row<floors;row++)for(let j=0;j<cols;j++){
-   let light=r(),z=row*4.2+1.4,yy=y+(j+.5)*w/cols
-   let top=ground(x,yy-w/cols*.24,z+1.5),bottom=ground(x,yy+w/cols*.24,z)
-   if(nightView&&light>.69)rect(top[0],top[1],Math.max(.5,bottom[0]-top[0]),Math.max(.7,bottom[1]-top[1]),light>.89?'#ffe5ac':light>.77?'#ffbc73':'#a7def1')
-   else if(light>.20)rect(top[0],top[1],Math.max(.5,bottom[0]-top[0]),Math.max(.7,bottom[1]-top[1]),col(nightView?-11:light>.6?13:-10))
-  }
-  if(b.roof>.48&&b.roof<.81&&h>27){
-   let yy=y+w*.19,ww=w*.62,xx=x+b.d*.19,hh=h+2.4+b.roof*3
-   polygon([ground(xx,yy,h),ground(xx,yy+ww,h),ground(xx,yy+ww,hh),ground(xx,yy,hh)],col(-4))
-   polygon([ground(xx,yy,hh),ground(xx,yy+ww,hh),ground(xx+b.d*.55,yy+ww,hh),ground(xx+b.d*.55,yy,hh)],col(13))
-  }
-  if(b.roof>.81){
-   let a=ground(x+b.d*.35,y+w*.53,h),top=ground(x+b.d*.35,y+w*.53,h+4+b.roof*3)
-   stroke(...a,...top,col(-5),Math.max(.7,scaleAt(x)*.35))
-   if(nightView)oval(...top,1.3,1.3,'#b76b59')
-  }
- }
-}
 // Animated sideline figures use the same field projection as the other
 // athletes. Coaches wear polos and headsets; cheer squads carry pom-poms.
+const sidelineArt=new Map()
 function sidelinePerson(j,fy,team,kind,sign){
  let k=scaleAt(j),[x,y]=ground(j,fy),skin=complexions[(j*3+(sign>0?2:0))%complexions.length]
  if(x< -58||x>1498||y>1010||y<70)return
- g.save();g.translate(x,y);g.scale(k,k)
+ const frame=Math.floor(((stamp*4.6+j*.23+32)%(Math.PI*2))*8/(Math.PI*2))
+ const key=team.id+kind+skin+frame
+ let tile=sidelineArt.get(key)
+ if(!tile){
+  tile=pixelSheet(48,60)
+  const output=g
+  try{g=tile.getContext('2d');paintPerson(team,kind,skin,frame*Math.PI/4)}finally{g=output}
+  sidelineArt.set(key,tile)
+ }
+ g.drawImage(tile,x-k,y-2*k,2*k,2.5*k)
+}
+function paintPerson(team,kind,skin,t){
+ g.save();g.translate(24,48);g.scale(24,24)
  oval(0,0,.44,.11,'#12222d60')
- let cheer=kind==='cheer',t=stamp*4.6+j*.23
+ let cheer=kind==='cheer'
  let hop=cheer?Math.max(0,sin(t))*.055:0
  g.translate(0,-hop)
  for(let d of [-1,1]){
@@ -2783,7 +2673,7 @@ function sidelinePerson(j,fy,team,kind,sign){
  for(let d of [-1,1]){
   let raised=cheer?sin(t+d*.55):0
   let elbow=[d*(cheer?.38:.31),cheer?-1.08-.23*raised:-.94]
-  let hand=[d*(cheer?.53:.37),cheer?-1.17-.35*raised:-.76-.13*sin(t*.45+d)]
+  let hand=[d*(cheer?.53:.37),cheer?-1.17-.35*raised:-.76-.13*sin(t+d)]
   stroke(d*.21,-1.12,...elbow,team.c,.15);stroke(...elbow,...hand,skin,.115)
   if(cheer){
    oval(...hand,.20,.18,team.a)
@@ -2884,7 +2774,7 @@ function menuLawn(ctx){
 
 let stadiumCache,lastView
 function stadium(from){
- if(phase!=='ready'&&phase!=='break')return paintStadium(from)
+ if(!['ready','break','kick','kickChoice','kickFlight'].includes(phase))return paintStadium(from)
  const key=[H.id,A.id,cam,lane,zoom,from,lighting,snow,rain,side,score[0],score[1],!!returns,down,Math.floor(stamp*10)].join('/')
  if(key!==lastView){
   stadiumCache??=pixelSheet(1440,900)
@@ -2894,15 +2784,14 @@ function stadium(from){
  g.drawImage(stadiumCache,0,0)
 }
 function paintStadium(from){
- if(hostId!==H.id){bleachers=Array.from({length:4},(_,i)=>buildFans(i));studentFans=Array.from({length:4},(_,i)=>buildFans(i,true));waveFans=[buildFans(0,false,true),buildFans(0,true,true)];hostId=H.id}
+ if(hostId!==H.id+A.id){bleachers=Array.from({length:4},(_,i)=>buildFans(i));studentFans=Array.from({length:4},(_,i)=>buildFans(i,true));waveFans=[buildFans(0,false,true),buildFans(0,true,true)];hostId=H.id+A.id;crowdBands.clear();sidelineArt.clear()}
  const prep=!!H.prep
  if(prep&&!bowlMeshPrep)bowlMeshPrep=buildBowl(true)
  if(!bowlMesh)bowlMesh=buildBowl()
  const mesh=prep?bowlMeshPrep:bowlMesh
  rect(0,0,1440,900,'#75857c')
- drawAtmosphere()
- if(!prep)drawCity()
- else{
+ fade(0,0,1440,510,...skyColors())
+ if(prep){
   // Project a continuous ground plane past the school and under both sidelines.
   const horizon=Y(235)
   rect(0,horizon-1,1440,902-horizon,snow?'#d2dce0':'#55784d')
@@ -2982,37 +2871,28 @@ function paintStadium(from){
  }
  if(from===-10)rect(0,Y(-10),1440,300,'#677a6b')
 }
+let turfWeather=''
 function sod(row){
- const c=document.createElement('canvas');c.width=2048;c.height=36
- let t=c.getContext('2d'),im=t.createImageData(2048,36)
- if(!im)return c
- let a=im.data,r=noiseStream(row+386)
- for(let y=0;y<36;y++)for(let x=0;x<2048;x++){
-  let i=(y*2048+x)*4,b=row*36+y
-  let wear=(x>770&&x<1280?.5:.17)*(1+sin(x*.029+b*.017)*cos(b*.075))
-  let variation=sin(x*.043+cos(b*.08))*4+cos(b*.19+x*.073)*4+sin(x*.261+b*.07)*3+(r()-.5)*37
-  a[i]=46+variation*.86+wear*31;a[i+1]=118+variation+wear*4;a[i+2]=47+variation*.54-wear*10;a[i+3]=239
-  if(rain){a[i]*=.77;a[i+1]*=.85;a[i+2]*=.87}
-  if(snow){let z=clamp(.77+.22*cos(x*.017)*sin(b*.07)+variation*.007,.32,.99);for(let j=0;j<3;j++)a[i+j]=a[i+j]*(1-z)+(223+j*11)*z}
+ const tile=pixelSheet(768,24),b=tile.getContext('2d'),r=noiseStream(row+386)
+ b.fillStyle=snow?'#c1d4da':rain?'#225e35':'#30793d';b.fillRect(0,0,768,24)
+ const colors=snow?['#ffffff52','#76978c48','#deeced5a']:['#c9da6842','#082f1e58','#96bf632e']
+ for(const color of colors){
+  b.fillStyle=color
+  for(let j=0;j<760;j++)b.fillRect(r()*768,r()*24,1+r(),1+r()*2)
  }
- t.putImageData(im,0,0)
- for(let j=0;j<6200;j++){
-  let x=r()*2048,y=r()*36,h=r()*3+.45
-  t.fillStyle=['#cced7652','#18371a64','#dbd88444','#113d1e51'][j%4]
-  t.fillRect(x,y,.9,h*.8);t.fillRect(x+.68,y-h*.35,.8,h*.46)
- }
- return c
+ return tile
 }
 function drawGrass(from){
- if(!grassTiles)grassTiles=Array.from({length:22},(_,i)=>sod(i))
+ const key=snow?'snow':rain?'rain':'dry'
+ if(!grassTiles||key!==turfWeather){grassTiles=Array.from({length:6},(_,i)=>sod(i));turfWeather=key}
  for(let j=Math.max(0,from);j<100;j++){
   let y=Y(j+1),h=Y(j)-y
   if(y>900||h<=0)continue
   // Narrow bands reduce perspective distortion at the bottom of the frame.
-  let pieces=h>20?6:h>10?3:1
+  let pieces=h>25?2:1
   for(let p=0;p<pieces;p++){
    let size=scaleAt(j+1-(p+.5)/pieces)
-   g.drawImage(grassTiles[j%22],0,p*36/pieces,2048,36/pieces,720-lane*size,y+p*h/pieces,size*53.3,h/pieces+.45)
+   g.drawImage(grassTiles[j%6],0,p*24/pieces,768,24/pieces,720-lane*size,y+p*h/pieces,size*53.3,h/pieces+.45)
   }
  }
  for(let j=0;j<100;j+=5)if(j>from-5)turf(j,0,5,53.3,j%10?'#001d1528':'#e9eb631a')
@@ -3116,7 +2996,7 @@ function paintEndzone(base,from){
  g.save();turf(base,0,10,53.3,'#ffffff01');g.clip()
  // Near end zones need more strips; otherwise the letters stair-step
  // as the perspective width changes across each large band.
- let rows=clamp(Math.ceil((Y(base)-Y(base+10))*1.6),40,640),depth=10/rows,source=400/rows
+ let rows=clamp(Math.ceil((Y(base)-Y(base+10))*.6),16,240),depth=10/rows,source=400/rows
  for(let row=0;row<rows;row++){
   let far=base+10-row*depth,near=far-depth
   if(far<from)continue
@@ -3136,7 +3016,7 @@ function field(){
  for(let j=-10;j<110;j+=5)if(j>=from-5)turf(j,0,5,53.3,j<0||j>=100?H.c:j%10?'#286e39':'#317b41')
  g.save()
  turf(from,0,110-from,53.3,'#00000001');g.clip()
- drawGrass(from);wornGrass(from)
+ drawGrass(from)
  // Painted end-zone bands and school-specific treatments, not neon effects.
  for(let base of [-10,100])if(base+10>from){
   turf(base,0,.8,53.3,H.a);turf(base+9.2,0,.8,53.3,H.a)
@@ -3177,7 +3057,7 @@ function field(){
  for(let a of [l,r])stroke(...a,a[0],a[1]-k*7,'#ffcb21',k*.15)
  }
  if(phase==='ready'&&!bookOpen)routePreview()
- if(!snow&&!rain&&lighting==='day')glow(85,85,1090,'#fff4ae25')
+ 
  renderTeam()
  if(phase==='returnAir'){
   const k=scaleAt(ball.x),x=X(ball),y=Y(ball.x)
@@ -3234,11 +3114,11 @@ function routePreview(){
  }
 }
 function flakes(){
- for(let i=0;i<320;i++){
+ for(let i=0;i<190;i++){
   let x=(i*179.3+stamp*(18+i%14)+13*sin(stamp+i))%1450
   let y=(i*99.13+stamp*(48+i%75))%901
   let s=1+i%3
-  oval(x,y,s*.72,s,'#ffffffcf')
+  rect(x,y,s,s,'#ffffffdb')
  }
 }
 
@@ -4119,11 +3999,11 @@ function transfer(p){if(dyn.stage!=='Portal'||!dyn.portal.includes(p)||lineup(p.
 function checkpoint(){
  if(gloryGame)return gloryCheckpoint()
  if(!leagueGame||!dyn||phase!=='ready'||dyn.stage!=='Season')return
- dyn.live={wear:[...cleats],seconds:QUARTER_SECONDS,tryTwo,q,time,down,line,spot,pc,gameClockRunning,warningDone,timeouts,cpuTimeouts,play,score:[...score],film:JSON.parse(JSON.stringify(film)),stats:{...stats},box:JSON.parse(JSON.stringify(box)),wind:{...wind},rain,snow,lighting}
+ dyn.live={seconds:QUARTER_SECONDS,tryTwo,q,time,down,line,spot,pc,gameClockRunning,warningDone,timeouts,cpuTimeouts,play,score:[...score],film:JSON.parse(JSON.stringify(film)),stats:{...stats},box:JSON.parse(JSON.stringify(box)),wind:{...wind},rain,snow,lighting}
  saveLeague()
 }
 function restoreDown(a){
- cleats=new Map(a.wear||[])
+ 
  quarterRules(a.seconds||120);tryTwo=!!a.tryTwo
  q=a.q;time=a.time;down=a.down;line=a.line;spot=a.spot;timeouts=a.timeouts;cpuTimeouts=a.cpuTimeouts;warningDone=a.warningDone;play=a.play
  score=[...a.score];film=JSON.parse(JSON.stringify(a.film));stats={...a.stats};box=JSON.parse(JSON.stringify(a.box));wind=a.wind;rain=a.rain;snow=a.snow;lighting=a.lighting
@@ -4413,7 +4293,7 @@ function nextGloryYear(offer){
 }
 function gloryCheckpoint(){
  if(!gloryGame||phase!=='ready')return
- glory.live={wear:[...cleats],seconds:QUARTER_SECONDS,tryTwo,q,time,down,line,spot,pc,gameClockRunning,warningDone,timeouts,cpuTimeouts,play,score:[...score],film:JSON.parse(JSON.stringify(film)),stats:{...stats},box:{},wind:{...wind},rain,snow,lighting,gloryBox:{...gloryBox},gloryTrust}
+ glory.live={seconds:QUARTER_SECONDS,tryTwo,q,time,down,line,spot,pc,gameClockRunning,warningDone,timeouts,cpuTimeouts,play,score:[...score],film:JSON.parse(JSON.stringify(film)),stats:{...stats},box:{},wind:{...wind},rain,snow,lighting,gloryBox:{...gloryBox},gloryTrust}
  saveGlory()
 }
 
@@ -5197,7 +5077,7 @@ function onlineDefenseSpeed(p,speed){
 }
 function onlineHandoff(nextSeat,at,reason,extra={}){
  if(!onlineActive()||online.transfer)return
- online.transfer={next:nextSeat,score:onlineCanonicalScore(),q,time,spot:Math.max(1,Math.min(99,Math.floor(at))),timeouts:side===0?[timeouts,cpuTimeouts]:[cpuTimeouts,timeouts],reason,warningDone,wear:[...cleats].slice(-750).map(([i,n])=>[(99-Math.floor(i/54))*54+53-i%54,n]),weather:{snow,rain,lighting,wind},ot:online.room.state?.ot||null,...extra}
+ online.transfer={next:nextSeat,score:onlineCanonicalScore(),q,time,spot:Math.max(1,Math.min(99,Math.floor(at))),timeouts:side===0?[timeouts,cpuTimeouts]:[cpuTimeouts,timeouts],reason,warningDone,weather:{snow,rain,lighting,wind},ot:online.room.state?.ot||null,...extra}
  phase='break';msg='CHANGE OF POSSESSION';detail=reason;aim=null;keys={};gameClockRunning=false;deadPlayClock=false
 }
 function onlineDrive(at,sendKick=null){
@@ -5219,7 +5099,7 @@ function onlineStartTurn(room){
  if(!ac&&window.AudioContext)ac=new AudioContext();ac?.resume();hideDesk();start()
  const st=room.state
  quarterRules(120)
- if(st){cleats=new Map(Array.isArray(st.wear)?st.wear.filter(Array.isArray):[]);q=st.q;time=st.time;score=side===0?[...st.score]:[st.score[1],st.score[0]];timeouts=st.timeouts[side];cpuTimeouts=st.timeouts[1-side];warningDone=st.warningDone;Object.assign(wind,st.weather?.wind||{});if(st.weather){snow=st.weather.snow;rain=st.weather.rain;lighting=st.weather.lighting};spot=st.spot;first();cam=spot-5;if(st.sendKick||st.reason==='SECOND HALF KICKOFF')receiveKick(st.sendKick||'kick',spot);else readyDown(false,40)}
+ if(st){q=st.q;time=st.time;score=side===0?[...st.score]:[st.score[1],st.score[0]];timeouts=st.timeouts[side];cpuTimeouts=st.timeouts[1-side];warningDone=st.warningDone;Object.assign(wind,st.weather?.wind||{});if(st.weather){snow=st.weather.snow;rain=st.weather.rain;lighting=st.weather.lighting};spot=st.spot;first();cam=spot-5;if(st.sendKick||st.reason==='SECOND HALF KICKOFF')receiveKick(st.sendKick||'kick',spot);else readyDown(false,40)}
  else{if(room.toss?.night)lighting='night';else if(lighting==='night')lighting='day';time=120;spot=25;first();receiveKick('kick',25)}
 }
 function receiveRoom(room){
@@ -5676,6 +5556,7 @@ let last=0
 function frame(now){
  // Dead-ball seconds follow real elapsed time even when the stadium
  // rendering is slower. Limit live physics catch-up independently.
+ if(phase==='desk'&&!online.active){last=now;requestAnimationFrame(frame);return}
  let wall=last?(now-last)/1000:0;last=now
  let dead=['ready','break','kick','kickChoice'].includes(phase)
  let dt=Math.min(dead?.75:.08,wall)
