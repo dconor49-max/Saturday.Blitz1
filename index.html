@@ -509,7 +509,7 @@ function advance(fn){
  if(time>0||q>4)return fn()
  if(q==4)return onlineActive()?onlineResolve():resolve()
  if(q===2)sound("half")
- q++;time=QUARTER_SECONDS;if(onlineActive()&&q===3){timeouts=cpuTimeouts=3;return onlineHandoff(1,25,'SECOND HALF KICKOFF',{warningDone:false})}gameClockRunning=deadPlayClock=warningDone=warningPending=false;if(q===3)timeouts=cpuTimeouts=3;announce(q==3?'HALFTIME':'QUARTER '+q,q==3?D.name+' receives':U.name+' retains possession',1.4,q==3?simulate:fn)
+ q++;time=QUARTER_SECONDS;if(onlineActive()&&q===3){timeouts=cpuTimeouts=3;return onlineHandoff(1-(online.room?.toss?.winner??0),25,'SECOND HALF KICKOFF',{warningDone:false})}gameClockRunning=deadPlayClock=warningDone=warningPending=false;if(q===3)timeouts=cpuTimeouts=3;announce(q==3?'HALFTIME':'QUARTER '+q,q==3?D.name+' receives':U.name+' retains possession',1.4,q==3?simulate:fn)
 }
 function resolve(){
  gameClockRunning=deadPlayClock=false
@@ -1149,8 +1149,8 @@ function alignDefense(){
   d.x=clamp(d.x+depth+(rand()-.5)*(d.n>=25?3:1.4),spot+.85,107);d.base={x:Math.min(107,d.x+4),y:d.y}
  }
  if(scheme==='PRESS'||scheme==='TWO HIGH')zone=false
- onlineAlign()
  setAssignments(book)
+ onlineAlign()
 }
 function prepareSnap(){
  let run=isRun()
@@ -1794,7 +1794,7 @@ function simulatePlay(dt){
  let edge=i-2
  let leverage=(edge<0?-1:1)*(.5+.23*Math.sin(elapsed*5+i*2))
  block.leverage=leverage;rush.leverage=-leverage
- rush.y=26+edge*2.65+Math.sin(elapsed*4+i)*.31+edge*Math.min(.36,elapsed*.17)+leverage*.6
+ rush.y=26+edge*(onlineActive()&&online.locked?.focus==='Pass Rush / Edge Blitz'?3.65:onlineActive()&&online.locked?.focus==='Stuff the Run'?2.05:2.65)+Math.sin(elapsed*4+i)*.31+edge*Math.min(.36,elapsed*.17)+leverage*.6
  rush.x=spot+.9-Math.min(elapsed*.48,1.6)+Math.sin(elapsed*6+i)*.11
  move(block,{x:rush.x-1.58,y:rush.y-leverage},4,dt)
  }
@@ -1842,6 +1842,8 @@ function simulatePlay(dt){
  if(maneuver?.kind==='juke')goal.y=clamp(ball.y+ball.vy*t*.23,.4,52.9)
  }else if(!p.rush){
  if(p.spy&&(phase==='pass'||phase==='flight')){goal={x:spot+2.6,y:clamp(qb.y,5,48)};speed*=.91}
+ else if(onlineActive()&&p.onlineBlitz&&(phase==='pass'||phase==='flight'||phase==='trick')){goal=qb;speed*=1.03}
+ else if(onlineShellRead(p)){goal=onlineShellRead(p);speed*=1.025}
  else if(trickRead(p)){let read=trickRead(p);goal=read.goal;speed*=read.speed}
  else if(tendency&&scheme==='TWO HIGH'&&p.n>=25&&(!p.lockedRoute||elapsed<.48)){goal=shellHelp(p);speed*=1.055}
  else if(tendency&&scheme==='LOAD BOX'&&p.n>=25&&!p.lockedRoute&&elapsed<.76&&phase!=='flight'){goal={x:p.origin.x>spot+8?spot+4:spot+2,y:p.y};speed*=.6}
@@ -2021,6 +2023,7 @@ function burst(x,y,n,party=false){
 }
 function render(){
  buttons=[]
+ if(phase==='onlineIntro'){renderOnlineIntro();return}
  if(online.active&&!online.owner){renderOnlineDefense();return}
  if(phase==='desk')return
  if(phase=='menu'){menu();if(settingsOpen){drawControlSettings();return}if(desk)arcadeButton(18,16,167,48,'MAIN MENU',()=>deskOpen('Main'),steel,white,2);return}
@@ -2029,7 +2032,7 @@ function render(){
  else field()
  g.restore()
  scorebug()
- if(onlineActive()&&phase==='ready'&&!onlineCallForDown()&&Date.now()-online.readyAt<6500){panel(1090,102,325,38,night);bit('DEFENSE CALL '+Math.ceil((6500-(Date.now()-online.readyAt))/1000)+'S',1252,121,2,sun)}
+ if(onlineActive()&&phase==='ready'&&!onlineCallForDown()&&onlineNow()-online.readyAt<ONLINE_CALL_MS){panel(1090,102,325,38,night);bit('DEFENSE CALL '+Math.ceil((ONLINE_CALL_MS-(onlineNow()-online.readyAt))/1000)+'S',1252,121,2,sun)}
  if(onlineActive()&&online.error){panel(20,101,400,40,night);bit('CONNECTION INTERRUPTED',220,120,2,sun)}
  if(phase==='ready')playcall()
  else liveBar()
@@ -3004,6 +3007,8 @@ function sprite(b,armsOnly=false){
     let tick=Math.round(sin(t*6+s)*2)/2
     elbow=[lean+s*26,neck+11+tick*8];hand=[lean+s*28,neck-9+tick*17];break
    }
+  }else if(p.handshake&&s===p.handshake.dir){
+   hand=[p.handshake.x,p.handshake.y];elbow=[lean+s*30,neck+10+(hand[1]-neck)*.30]
   }else if(tackle&&p===wrap.d){
    let r=pose(wrap.c),tx=r.x+sin(r.angle)*44*r.k-x,ty=r.y-cos(r.angle)*44*r.k-y
    let desired=[(tx*cos(angle)+ty*sin(angle))/k+s*10,(-tx*sin(angle)+ty*cos(angle))/k-4]
@@ -4345,6 +4350,7 @@ function paintArcade(canvas,opening,d,career=false){
 // Multiplayer uses a room relay. Only the current offense simulates the field;
 // the opposing browser receives snapshots and submits per-down defensive calls.
 const online={room:null,seat:null,token:null,active:false,owner:false,epoch:-1,down:0,readyAt:0,locked:null,pendingReady:null,pendingCall:null,previousFrame:null,frameAt:0,transfer:null,busy:false,error:'',timer:null,preset:null,coverage:'Zone Coverage',focus:'Balanced Base'}
+const ONLINE_CALL_MS=8500,ONLINE_INTRO_MS=6500
 const coverageCalls=['Man Blitz','Zone Coverage','Cover 2 / Deep Shell','Prevent','Press Man']
 const frontCalls=['Stuff the Run','Pass Rush / Edge Blitz','Spy QB','Balanced Base']
 function onlineTeam(){
@@ -4367,7 +4373,8 @@ const BLITZ_FIREBASE_CONFIG = {
   "messagingSenderId": "145485205620",
   "appId": "1:145485205620:web:f3f8a030c22e9fb398c121"
 };
-let cloudPromise, cloudWatch, cloudCache, cloudRef, cloudHeartbeat=0, cloudAuthPending;
+let cloudPromise, cloudWatch, cloudCache, cloudRef, cloudHeartbeat=0, cloudAuthPending, cloudOffset=0;
+function onlineNow(){return Date.now()+cloudOffset}
 function cloudSetup(){
  const value=prompt('Paste your Firebase web config as JSON (including databaseURL).',localStorage.getItem('blitz.firebase.config')||'');
  if(!value)return;
@@ -4379,8 +4386,8 @@ async function cloudConnect(){
  if(!config)throw Error('Select Cloud Setup and enter your Firebase configuration first.');
  const base='https://www.gstatic.com/firebasejs/11.10.0/';
  const [app,auth,db]=await Promise.all(['firebase-app.js','firebase-auth.js','firebase-database.js'].map(x=>import(base+x)));
- const instance=app.initializeApp(config);const a=auth.getAuth(instance);await a.authStateReady();
- return {db,instance:db.getDatabase(instance),auth,a};
+ const instance=app.initializeApp(config);const a=auth.getAuth(instance);await a.authStateReady();const database=db.getDatabase(instance);db.onValue(db.ref(database,'.info/serverTimeOffset'),snap=>{cloudOffset=Number(snap.val())||0});
+ return {db,instance:database,auth,a};
  })().catch(e=>{cloudPromise=null;throw e});
  const connection=await cloudPromise;
  await connection.a.authStateReady();
@@ -4399,11 +4406,12 @@ function cloudEncode(r){return {host:r.tokens[0],guest:r.tokens[1]||'',payload:J
 function fail(s){throw Error(s)}
 function team(t){if(!t||t.dynasty!==true||!Number.isInteger(t.team)||t.team<0||t.team>=12||!Array.isArray(t.roster)||t.roster.length>30)fail('Valid Dynasty team required');return t}
 function view(r){const {tokens,touched,...publicRoom}=r;return publicRoom}
-function cloudAct(b,current,uid){let r,seat,token; if(b.action==='create'){const t=team(b.team);r={code:b.code,players:[t,null],tokens:[uid,null],ready:[false,false],status:'lobby',active:0,epoch:0,frame:null,call:null,state:null,touched:Date.now()};seat=0;token=r.tokens[0]}else{r=current;if(!r)fail('Room data unavailable during update; retry.');if(b.action==='join'){if(r.status!=='lobby'||r.players[1]||r.tokens[0]===uid)fail('Room is full or already started');r.players[1]=team(b.team);seat=1;token=r.tokens[1]=uid}else{seat=r.tokens.indexOf(b.token);if(seat<0||!b.token)fail('Invalid room token');switch(b.action){case 'poll':break;case 'leave':if(r.status==='lobby'&&seat===1){r.players[1]=null;r.tokens[1]=null;r.ready=[false,false]}else r.status='closed';break;case 'ready':if(r.status!=='lobby')fail('Game already started');r.ready[seat]=!!b.ready;if(r.players.every(Boolean)&&r.ready.every(Boolean))r.status='playing';break;case 'frame':case 'transfer':case 'call':if(r.status!=='playing'||b.epoch!==r.epoch)fail('Stale game turn');if(b.action==='frame'){if(seat!==r.active||!b.frame||!Number.isInteger(b.frame.downId))fail('Invalid frame');if(r.frame&&b.frame.downId<r.frame.downId)fail('Stale down');if(r.frame?.downId!==b.frame.downId)r.call=null;r.frame=b.frame}else if(b.action==='transfer'){if(seat!==r.active||!b.state||![0,1].includes(b.state.next))fail('Invalid possession');r.state=b.state;r.active=b.state.next;r.epoch++;r.frame=null;r.call=null;if(b.state.final)r.status='finished'}else{if(seat===r.active||r.frame?.phase!=='ready'||b.downId!==r.frame.downId||r.call)fail('Call unavailable');if(!['Man Blitz','Zone Coverage','Cover 2 / Deep Shell','Prevent','Press Man'].includes(b.coverage)||!['Stuff the Run','Pass Rush / Edge Blitz','Spy QB','Balanced Base'].includes(b.focus))fail('Invalid defensive call');r.call={epoch:r.epoch,downId:b.downId,coverage:b.coverage,focus:b.focus}}break;default:fail('Unknown action')}}}r.touched=Date.now();r.seen=r.seen||[0,0];r.seen[seat]=Date.now();return {room:view(r),seat,token,raw:r}}
+function cloudAct(b,current,uid){let r,seat,token; if(b.action==='create'){const t=team(b.team);r={code:b.code,players:[t,null],tokens:[uid,null],ready:[false,false],status:'lobby',active:0,epoch:0,frame:null,call:null,state:null,touched:Date.now()};seat=0;token=r.tokens[0]}else{r=current;if(!r)fail('Room data unavailable during update; retry.');if(b.action==='join'){if(r.status!=='lobby'||r.players[1]||r.tokens[0]===uid)fail('Room is full or already started');r.players[1]=team(b.team);seat=1;token=r.tokens[1]=uid}else{seat=r.tokens.indexOf(b.token);if(seat<0||!b.token)fail('Invalid room token');switch(b.action){case 'poll':break;case 'leave':if(r.status==='lobby'&&seat===1){r.players[1]=null;r.tokens[1]=null;r.ready=[false,false]}else r.status='closed';break;case 'ready':if(r.status!=='lobby')fail('Game already started');r.ready[seat]=!!b.ready;if(r.players.every(Boolean)&&r.ready.every(Boolean)){r.status='playing';const winner=b.coin===1?1:0,begins=b.now||Date.now();r.toss={winner,face:winner===0?'HEADS':'TAILS',begins,ends:begins+ONLINE_INTRO_MS};r.active=winner;r.epoch=1;}break;case 'frame':case 'transfer':case 'call':if(r.toss&&b.now&&b.now<r.toss.ends)fail('Coin toss in progress');if(r.status!=='playing'||b.epoch!==r.epoch)fail('Stale game turn');if(b.action==='frame'){if(seat!==r.active||!b.frame||!Number.isInteger(b.frame.downId))fail('Invalid frame');if(r.frame&&b.frame.downId<r.frame.downId)fail('Stale down');if(r.frame?.downId!==b.frame.downId)r.call=null;r.frame=b.frame}else if(b.action==='transfer'){if(seat!==r.active||!b.state||![0,1].includes(b.state.next))fail('Invalid possession');r.state=b.state;r.active=b.state.next;r.epoch++;r.frame=null;r.call=null;if(b.state.final)r.status='finished'}else{if(seat===r.active||r.frame?.phase!=='ready'||b.downId!==r.frame.downId||r.call||(b.now&&b.now-r.frame.readyAt>=ONLINE_CALL_MS))fail('Call unavailable');if(!['Man Blitz','Zone Coverage','Cover 2 / Deep Shell','Prevent','Press Man'].includes(b.coverage)||!['Stuff the Run','Pass Rush / Edge Blitz','Spy QB','Balanced Base'].includes(b.focus))fail('Invalid defensive call');r.call={epoch:r.epoch,downId:b.downId,coverage:b.coverage,focus:b.focus}}break;default:fail('Unknown action')}}}r.touched=Date.now();r.seen=r.seen||[0,0];r.seen[seat]=Date.now();return {room:view(r),seat,token,raw:r}}
 
 async function roomRequest(action,extra={}){
  const {db,instance,uid}=await cloudConnect();
- const b={action,code:online.room?.code,token:uid,...extra};
+ const b={action,code:online.room?.code,token:uid,...extra,now:onlineNow()};
+ if(action==='ready')b.coin=crypto.getRandomValues(new Uint8Array(1))[0]&1;
  if(action==='create')b.code=cloudCode();
  else b.code=String(b.code||'').trim().toUpperCase();
  if(!/^[A-Z2-9]{6}$/.test(b.code||''))throw Error('Enter a valid six-character room code.');
@@ -4438,7 +4446,7 @@ async function onlineConnect(create){
  if(online.busy)return
  let code=desk.querySelector('#roomCode')?.value?.trim().toUpperCase()||''
  online.busy=true;online.error='Connecting...';onlineRefresh()
- try{let out=await roomRequest(create?'create':'join',{code,team:onlineTeam()});online.token=out.token;online.seat=out.seat;online.room=out.room;online.error='';online.epoch=-1;online.pollKey=''
+ try{let out=await roomRequest(create?'create':'join',{code,team:onlineTeam()});online.token=out.token;online.seat=out.seat;online.room=out.room;online.previousFrame=null;online.viewX=null;online.viewY=null;online.error='';online.epoch=-1;online.pollKey=''
   try{sessionStorage.setItem('saturday.room',JSON.stringify({code:out.room.code,token:out.token,seat:out.seat}))}catch{}
   clearInterval(online.timer);online.timer=setInterval(onlineTick,200)
  }catch(e){online.error=[e.code,e.message||String(e)].filter(Boolean).join(': ')}finally{online.busy=false;onlineRefresh()}
@@ -4469,15 +4477,30 @@ function onlineScreen(){
  return h+'</div>'
 }
 function onlineCanonicalScore(){return side===0?[...score]:[score[1],score[0]]}
-function onlineFrame(){return {phase,score:onlineCanonicalScore(),q,time,down,line,spot,pc,play,downId:online.down,readyAt:online.readyAt,scheme,elapsed,msg,detail,gameClockRunning,players:players.map(p=>({x:p.x,y:p.y,n:p.n,d:p.d,heading:p.heading||0})),ball:ball?{x:ball.x,y:ball.y,z:ball.z||0}:null,carrier:carrier?.n,weather:{snow,rain,lighting,wind},clock:Date.now()}}
-function onlineDownReady(){if(!onlineActive())return;online.down++;online.readyAt=Date.now();online.locked=null}
+function onlineFrame(){
+ const kickShot=['kick','kickFlight'].includes(phase)&&kick
+ const wireBall=ball?{x:ball.x,y:ball.y,z:ball.z||0,held:ball===carrier,spin:air?.t>0?air.t*27:0}:null
+ return {phase,score:onlineCanonicalScore(),q,time,down,line,spot,pc,play,downId:online.down,readyAt:online.readyAt,scheme,elapsed,msg,detail,gameClockRunning,
+ players:players.map(p=>{const a=pose(p);return {x:p.x,y:p.y,n:p.n,d:p.d,heading:p.heading??(p.d?Math.PI:0),skin:p.skin,motion:p.motion||0,stride:p.stride??p.n,rush:!!p.rush,block:!!a.block,fall:a.fall||0,angle:a.angle||0,reach:a.reach||0,hurdle:a.hurdle||0,lift:a.lift||0,crouch:a.crouch||0,throwT:a.throwing?air.t:null}}),
+ ball:wireBall,carrier:carrier?.n,kick:kickShot?{pat:!!kick.pat,onside:!!kick.onside,yards:kick.yards,flight:kick.flight??0,aim:kick.aim??0,power:kick.power,window:kick.window,recoverAt:kick.recoverAt??45}:null,weather:{snow,rain,lighting,wind},clock:Date.now()}
+}
+function onlineDownReady(){if(!onlineActive())return;online.down++;online.readyAt=onlineNow();online.locked=null}
 function onlineCallForDown(){const c=online.room?.call;return c&&c.downId===online.down&&c.epoch===online.epoch?c:null}
+function onlineApplyCall(){
+ if(!onlineActive()||phase!=='ready')return
+ const c=onlineCallForDown()
+ if(c&&!(online.locked?.epoch===c.epoch&&online.locked?.downId===c.downId&&online.locked?.coverage===c.coverage&&online.locked?.focus===c.focus)){
+  online.locked=c;alignDefense()
+ }else if(!c&&!online.locked&&onlineNow()-online.readyAt>=ONLINE_CALL_MS){
+  online.locked={coverage:'Zone Coverage',focus:'Balanced Base'};alignDefense()
+ }
+}
 function onlineBeforeSnap(){
  if(!onlineActive())return true
  const c=onlineCallForDown()
- if(!c&&Date.now()-online.readyAt<6500){notifyPlay('WAIT FOR DEFENSIVE CALL',.7);return false}
- online.locked=c||{coverage:'Zone Coverage',focus:'Balanced Base'}
- alignDefense();notifyPlay(online.locked.coverage+' / '+online.locked.focus,1.15)
+ if(!c&&onlineNow()-online.readyAt<ONLINE_CALL_MS){notifyPlay('WAIT FOR DEFENSIVE CALL',.7);return false}
+ onlineApplyCall()
+ notifyPlay(online.locked.coverage+' / '+online.locked.focus,1.15)
  return true
 }
 function onlineScheme(){
@@ -4490,18 +4513,53 @@ function onlineAlign(){
  const {coverage:c,focus:f}=online.locked
  zone=c==='Zone Coverage'||c==='Cover 2 / Deep Shell'||c==='Prevent'
  spyActive=f==='Spy QB'
- for(let d of defenders){
-  if(d.rush){if(f==='Pass Rush / Edge Blitz')d.release-=.42;if(c==='Prevent')d.release+=.35;d.release=Math.max(.8,d.release);continue}
-  if(c==='Man Blitz'||c==='Press Man')d.react*=.83
-  if(c==='Prevent'){d.x=Math.min(106,d.x+4);d.base={x:Math.min(107,d.x+3),y:d.y};d.carry=true}
-  if(f==='Spy QB'&&d.n===25){d.spy=true;d.x=spot+5;d.y=26.5;d.mark=null}
-  else d.spy=false
+ const shell=c==='Cover 2 / Deep Shell'||c==='Prevent',deep=c==='Prevent'
+ const box=f==='Stuff the Run',edge=f==='Pass Rush / Edge Blitz'
+ const depth=x=>clamp(spot+x,spot+.85,107)
+ for(const d of defenders){
+  d.onlineShell=false;d.onlineBlitz=false;d.spy=false
+  if(d.rush){
+   const i=d.n-92;d.x=depth(edge?.87:1.05)
+   d.y=26+i*(edge?3.65:box?2.05:2.65)
+   d.release=Math.max(.85,d.origin.release-(edge?.75:box?.22:c==='Man Blitz'?.46:0)+(deep?.46:0))
+   continue
+  }
+  d.mark=d.origin.mark;d.react=d.origin.react*(c==='Press Man'?.68:c==='Man Blitz'?.84:1)
+  d.lockedRoute=!zone;d.carry=shell||c==='Zone Coverage'
+  const i=d.n-21
+  if(i<4){
+   const m=receivers[i],pad=c==='Press Man'?1.25:c==='Man Blitz'?2.7:deep?12.8:shell?6.8:5.4
+   d.x=depth(pad+(i===1||i===2?1.05:0));d.y=clamp(m.y+(m.y<26.5?.65:-.65),1.5,51.8)
+  }else if(i===4){
+   d.x=depth(shell?(deep?25:17):c==='Man Blitz'?2.4:c==='Press Man'?5.1:6.4)
+   d.y=shell?14.5:23;d.mark=shell?null:rb;d.onlineShell=shell
+   if(c==='Man Blitz'){d.onlineBlitz=true;d.mark=null}
+  }else{
+   d.x=depth(deep?28:shell?18:c==='Man Blitz'?11.5:13.5)
+   d.y=shell?39:31;d.mark=null;d.onlineShell=true
+  }
+  if(i===4&&box){d.x=depth(2.9);d.y=24.1;d.mark=rb;d.onlineShell=false;d.onlineBlitz=false;d.lockedRoute=true}
+  if(i===5&&box){d.x=depth(5.4);d.y=30.2;d.onlineShell=false;d.mark=null}
+  if(i===4&&edge){d.x=depth(1.55);d.y=34.5;d.onlineBlitz=true;d.mark=null;d.onlineShell=false}
+  if(i===4&&spyActive){d.x=depth(4.2);d.y=26.5;d.spy=true;d.mark=null;d.onlineBlitz=false;d.onlineShell=false}
+  if(i===5&&spyActive&&!shell){d.mark=rb;d.onlineShell=false;d.lockedRoute=true}
+  d.base={x:depth(d.x-spot+(d.onlineShell?3:zone?3:1)),y:d.y}
  }
+}
+function onlineShellRead(p){
+ if(!onlineActive()||!online.locked||!p.onlineShell)return null
+ const side=p.base.y<26.5?-1:1,deep=online.locked.coverage==='Prevent'
+ if(phase==='flight'&&air?.t>p.react&&Math.abs(air.y-p.base.y)<(deep?25:18)&&air.x>spot+8)return {x:air.x,y:air.y}
+ const routes=receivers.filter(r=>(r.y-26.5)*side>=-3&&r.x>spot+5)
+ const r=routes.sort((a,b)=>b.x-a.x)[0]
+ return {x:clamp(Math.max(p.base.x,(r?.x??spot)+(deep?4.5:2.7)),spot+.85,108),y:clamp(p.base.y+((r?.y??p.base.y)-p.base.y)*.63,2,51)}
 }
 function onlineDefenseSpeed(p,speed){
  if(!onlineActive()||!online.locked)return speed
  let {coverage:c,focus:f}=online.locked
  if(p.rush&&f==='Pass Rush / Edge Blitz')speed*=1.12
+ if(p.onlineBlitz) speed*=1.055
+ if(c==='Prevent'&&p.rush) speed*=.91
  if(!p.rush&&(c==='Man Blitz'||c==='Press Man')&&phase!=='run')speed*=1.045
  if(f==='Stuff the Run'&&phase==='run'&&carrier.x<spot+5)speed*=1.09
  if(f==='Stuff the Run'&&!p.rush&&phase==='flight')speed*=.94
@@ -4517,7 +4575,7 @@ function onlineDrive(at){
   if(score[0]!==score[1])return onlineFinal()
   q++;return onlineHandoff(1-ot.first,75,'NEXT OVERTIME',{ot:{first:1-ot.first,played:0}})
  }
- if(time<=0){if(q===4)return onlineResolve();q++;time=QUARTER_SECONDS;warningDone=warningPending=false;if(q===3){timeouts=cpuTimeouts=3;return onlineHandoff(1,25,'SECOND HALF KICKOFF')}}
+ if(time<=0){if(q===4)return onlineResolve();q++;time=QUARTER_SECONDS;warningDone=warningPending=false;if(q===3){timeouts=cpuTimeouts=3;return onlineHandoff(1-(online.room?.toss?.winner??0),25,'SECOND HALF KICKOFF')}}
  return onlineHandoff(1-side,at,'OPPONENT TAKES POSSESSION')
 }
 function onlineResolve(){
@@ -4537,10 +4595,13 @@ function onlineStartTurn(room){
 function receiveRoom(room){
  if(!room)return
  if(room.frame&&room.frame.clock!==online.room?.frame?.clock){online.previousFrame=online.room?.epoch===room.epoch?online.room.frame:null;online.frameAt=Date.now()}
- online.room=room
+ const newTurn=online.room?.epoch!==room.epoch;online.room=room
+ if(newTurn){online.previousFrame=null;online.viewX=null;online.viewY=null}
  if(room.status==='playing'){
+  if(room.toss&&onlineNow()<room.toss.ends){online.active=true;online.owner=false;online.epoch=-1;online.pendingReady=null;online.pendingCall=null;leagueGame=gloryGame=false;hideDesk();phase='onlineIntro';keys={};aim=null;paused=false;return}
   if(room.active===online.seat&&(online.epoch!==room.epoch||!online.owner))onlineStartTurn(room)
-  else if(room.active!==online.seat){online.active=true;online.owner=false;online.epoch=room.epoch;online.transfer=null;online.pendingReady=null;hideDesk();phase='onlineView';keys={};aim=null;paused=false}
+  else if(room.active===online.seat&&phase==='ready')onlineApplyCall()
+  else if(room.active!==online.seat){leagueGame=gloryGame=false;online.active=true;online.owner=false;online.epoch=room.epoch;online.transfer=null;online.pendingReady=null;hideDesk();phase='onlineView';keys={};aim=null;paused=false}
  }else if(room.status==='finished'||room.status==='closed'){online.active=true;online.owner=false;online.transfer=null;hideDesk();phase='onlineView';keys={}}
 }
 async function onlineTick(){
@@ -4554,7 +4615,7 @@ async function onlineTick(){
   const before=online.room.status+'|'+online.room.players.map(p=>p?.team??'-')+'|'+online.room.ready
   receiveRoom(out.room);online.error='';if(action==='call')online.pendingCall=null;if(action==='ready')online.pendingReady=null
   if(before!==online.room.status+'|'+online.room.players.map(p=>p?.team??'-')+'|'+online.room.ready)onlineRefresh()
- }catch(e){if(online.token===tokenAtRequest){online.error=e.message;if(online.pendingReady!==null)online.pendingReady=null;onlineRefresh()}}finally{if(online.token===tokenAtRequest)online.busy=false}
+ }catch(e){if(online.token===tokenAtRequest){online.error=e.message;if(online.pendingReady!==null)online.pendingReady=null;if(online.pendingCall)online.pendingCall=null;onlineRefresh()}}finally{if(online.token===tokenAtRequest)online.busy=false}
 }
 function onlineDefend(){
  if(!online.room?.frame)return
@@ -4562,6 +4623,130 @@ function onlineDefend(){
  online.pendingCall={epoch:online.room.epoch,downId:f.downId,coverage:online.coverage,focus:online.focus}
  onlineTick()
 }
+// Rotated, behind-defense camera. Both clients see the same transmitted positions and pose data.
+function onlineUniforms(off,def,draw){
+ const prevU=U,prevD=D;U=off;D=def
+ try{draw()}finally{U=prevU;D=prevD}
+}
+function onlinePlayer(p,x,y,k,heading,data={}){
+ const side=Math.sin(heading),facing=Math.cos(heading),fall=data.fall||0,angle=-(data.angle||0)
+ oval(x,y,21*k,6*k,'#08151b69')
+ const model={...p,skin:p.skin||complexions[Math.abs(p.n)%complexions.length],motion:p.motion||0,stride:p.stride??p.n}
+ const oldAir=air,oldElapsed=elapsed,throwing=Number.isFinite(data.throwT)
+ elapsed=data.elapsed??0;if(throwing)air={t:data.throwT}
+ try{sprite({p:model,x:x-Math.sin(angle)*k*28,y:y-k*(fall*16+(data.lift||0)*29+(data.hurdle||0)*36),k,side,front:facing<-.12,facing,angle,throwing,reach:data.reach||0,fall,tackle:false,block:!!data.block,lift:data.lift||0,hurdle:data.hurdle||0,crouch:data.crouch??.06,own:false,dance:null})}
+ finally{air=oldAir;elapsed=oldElapsed}
+}
+function onlineStand(bx,by,bw,tiers,step,team,def){
+ for(let tier=0;tier<tiers;tier++){
+  let yy=by+tier*step;rect(bx,yy,bw,step,tier%2?'#59646d':'#465761')
+  const count=Math.ceil(bw/(step*.42))
+  for(let j=0;j<count;j++){const i=(j*31+tier*19)%13,xx=bx+j*step*.42;oval(xx,yy+step*.29+i%3,step*.10,step*.115,'#c9ada0');rect(xx-step*.12,yy+step*.39+i%3,step*.24,step*.22,[team.c,def.c,team.a,def.a,'#aaa9a0','#182931'][i%6])}
+ }
+}
+function renderOnlineIntro(){
+ const r=online.room,toss=r?.toss,a=onlineTeamInfo(0),b=onlineTeamInfo(1)
+ if(!toss||!a||!b){renderOnlineDefense();return}
+ const t=clamp((onlineNow()-toss.begins)/1000,0,ONLINE_INTRO_MS/1000),winner=toss.winner===0?a:b
+ rect(0,0,1440,900,'#132a3b');buttons=[]
+ let sky=g.createLinearGradient(0,110,0,440);sky.addColorStop(0,'#4d7f99');sky.addColorStop(1,'#b8c8c4');rect(0,95,1440,332,sky)
+ onlineStand(0,210,1440,6,36,a,b)
+ rect(0,425,1440,475,'#38774a');for(let i=0;i<8;i++)rect(i*180,425,90,475,'#ffffff07')
+ stroke(720,425,720,900,'#e7efe4',6);stroke(0,622,1440,622,'#e7efe48a',3)
+ rect(0,0,720,94,a.c);rect(720,0,720,94,b.c);bit(a.name,30,42,4,white,'left',650);bit(b.name,1410,42,4,white,'right',650)
+ panel(385,119,670,69,night);bit('CAPTAINS AT MIDFIELD',720,152,3.5,sun)
+ const approach=clamp(t/.85,0,1),withdraw=clamp((t-2)/.5,0,1),shaking=t>.7&&t<2.15
+ const ax=498+143*approach-54*withdraw,bx=942-143*approach+54*withdraw,sy=497+Math.sin(t*19)*6
+ const grip=(x,dir)=>shaking?{dir,x:(720-x)/(2.25*.755),y:(sy-626)/2.25}:null
+ // Referee stands behind the two captains so the handshake remains visible.
+ const ry=502
+ oval(720,ry+9,28,6,'#0d231a55');rect(708,ry-55,11,57,'#20272c',3);rect(722,ry-55,11,57,'#20272c',3)
+ rect(697,ry-98,46,52,'#f0efda',7);for(let i=0;i<4;i++)rect(701+i*11,ry-96,5,47,'#24292c')
+ oval(720,ry-113,15,17,complexions[2]);rect(704,ry-133,33,14,'#f7f2db',5);rect(701,ry-122,38,4,'#101b20')
+ onlineUniforms(a,b,()=>{
+  onlinePlayer({n:7,d:false,skin:complexions[1],motion:approach<1?.6:0,stride:t*11,handshake:grip(ax,1)},ax,626,2.25,Math.PI/2)
+  onlinePlayer({n:25,d:true,skin:complexions[4],motion:approach<1?.6:0,stride:t*11+1,handshake:grip(bx,-1)},bx,626,2.25,-Math.PI/2)
+ })
+ const u=clamp((t-2.5)/1.7,0,1),flip=t>=2.5&&t<4.2
+ segment([741,ry-89],[763,ry-70],14,complexions[2]);segment([763,ry-70],[765,ry-104-u*14],10,complexions[2])
+ if(t>=2.5){const cy=flip?ry-104-188*4*u*(1-u):ry-110,w=flip?Math.max(2,15*Math.abs(Math.cos(u*35))):15
+  oval(765,cy,w+2,15,'#70501a');oval(765,cy,w,13,'#f1c951');if(w>7)text(flip?(Math.floor(u*12)%2?'H':'T'):toss.face==='HEADS'?'H':'T',765,cy+4,11,'#634619')
+ }
+ panel(286,688,868,133,night)
+ bit(t<2.5?'GOOD LUCK, CAPTAINS':t<4.2?'COIN IS IN THE AIR':toss.face+'  /  '+winner.name+' WINS',720,733,3.7,sun,'center',820)
+ bit(t<4.2?'PREGAME COIN TOSS':winner.name+' RECEIVES THE OPENING KICKOFF',720,788,2.5,white,'center',820)
+}
+function onlineReverseField(frame,team,def){
+ const bx=28,by=158,bw=919,bh=522,cx=bx+bw/2,base=by+bh+12
+ const f=frame||{spot:25,line:35,phase:'ready',players:[]},ready=f.phase==='ready',kickShot=f.kick
+ // Reverse BOTH field axes; the opponent is advancing TOWARD this camera.
+ const focus=ready?f.spot+3:kickShot?kickShot.onside?43:95:f.ball?.x??f.spot
+ const targetX=clamp(focus,1,106),targetY=ready||kickShot?26.65:clamp(f.ball?.y??26.65,15,38)
+ if(online.viewX==null){online.viewX=targetX;online.viewY=targetY}
+ online.viewX+=(targetX-online.viewX)*.12;online.viewY+=(targetY-online.viewY)*.09
+ const near=ready?Math.max(online.viewX+27,f.spot+30):online.viewX+21,maxX=Math.min(110,near)
+ const k=x=>26/(1+Math.max(0,near-x)*.038)
+ const project=(x,y,z=0)=>[cx+(online.viewY-y)*k(x),base-(near-x)*k(x)*.68-z*k(x)*.9]
+ const plane=(x,a,y,b,c)=>polygon([project(x,y),project(a,y),project(a,b),project(x,b)],c)
+ g.save();g.beginPath();g.rect(bx,by,bw,bh);g.clip()
+ const sky=g.createLinearGradient(0,by,0,by+215);sky.addColorStop(0,f.weather?.lighting==='night'?'#1b3148':'#79a5bf');sky.addColorStop(1,'#d7ded7');rect(bx,by,bw,bh,sky)
+ onlineStand(bx,by+19,bw,7,19,team,def)
+ rect(bx,by+152,bw,12,'#b0b8b9');rect(bx,by+164,bw,bh-164,'#465862')
+ // Sideline retaining walls and corner tunnels connect the turf to the seating.
+ for(let y of [-5,58.3]){const inner=y<0?y+3:y-3;const outer=y<0?y-5:y+5;plane(maxX,-14,inner,outer,'#73867e');plane(maxX,-14,outer,y<0?y-12:y+12,'#344a53')}
+ const [lx,ly]=project(-13,-5),[rx,ry]=project(-13,58.3);polygon([[lx,ly],[rx,ry],[rx,ry-29],[lx,ly-29]],'#354d50');stroke(lx,ly-26,rx,ry-26,'#bfccd0',3)
+ const snowy=f.weather?.snow
+ plane(maxX,-14,-5,58.3,snowy?'#ced9db':'#567952')
+ for(let x=-10;x<maxX;x+=5)plane(Math.min(maxX,x+5),x,0,53.3,x<0?team.c:x>=100?def.c:snowy?(x%10?'#bbcfc5':'#cdded8'):x%10?'#347d48':'#3c8950')
+ // Fixed turf-grain points are projected, so they move with the field rather than with the screen.
+ for(let i=0;i<360;i++){const x=((i*163)%1199)/10-10,y=((i*277)%527)/10;if(x>maxX||x<0||x>100)continue;const [xx,yy]=project(x,y);rect(xx,yy,Math.max(1,k(x)*.1),1,snowy?'#ffffff29':'#123a232a')}
+ for(let x=0;x<=Math.min(100,maxX);x++){
+  let scale=k(x)
+  if(x%5===0)stroke(...project(x,0),...project(x,53.3),'#edf5e7',Math.max(1,scale*(x%10?.08:.14)))
+  else for(let y of [1,19.6,33.7,52.3])stroke(...project(x,y-.38),...project(x,y+.38),'#eff7e6dd',Math.max(.75,scale*.075))
+  if(x%10===0&&x>0&&x<100)for(let y of [5.6,47.7]){
+   const [xx,yy]=project(x,y);text(Math.min(x,100-x),xx,yy-3,Math.max(8,scale*1.05),'#e5f3da')
+  }
+ }
+ for(let y of [0,53.3])stroke(...project(maxX,y),...project(-10,y),'#f0f5e7',3)
+ if(maxX>=105){const x=105,[xx,yy]=project(x,26.65);bit(def.mascot,xx,yy,Math.min(4,k(x)*.18),def.a,'center',k(x)*42)}
+ if(!kickShot)for(let [x,color] of [[f.spot,'#8edaff'],[f.line,'#f9d94e']])if(x<=maxX)stroke(...project(x,0),...project(x,53.3),color,3.1)
+ if(frame){
+  const u=clamp((Date.now()-online.frameAt)/200,0,1),old=online.previousFrame
+  if(kickShot){
+   const f0=kickShot.onside?35:kickShot.pat?90:f.spot-7,f1=kickShot.onside?kickShot.recoverAt:109
+   const t=frame.phase==='kickFlight'?clamp(kickShot.flight/1.02,0,1):0
+   if(maxX>=105&&!kickShot.onside){const [xx,yy]=project(109,26.65),kk=k(109),w=4.5*kk;stroke(xx,yy,xx,yy-3.4*kk,'#ffd35b',4);stroke(xx-w,yy-3.4*kk,xx+w,yy-3.4*kk,'#ffd35b',4);for(let v of [-1,1])stroke(xx+v*w,yy-3.4*kk,xx+v*w,yy-11*kk,'#ffd35b',4)}
+   const x=f0+(f1-f0)*t,y=26.65+kickShot.aim*8*t,z=(kickShot.onside?1.15:9)*Math.sin(Math.PI*t)
+   if(x<=maxX){const [xx,yy]=project(x,y,z);football(xx,yy,Math.max(23,k(x)*1.6),t*12,t*8)}
+   const [xx,yy]=project(f0,26.65);onlineUniforms(team,def,()=>onlinePlayer({n:3,d:false},xx+15,yy,k(f0)/27,Math.PI))
+  }else{
+   const list=(frame.players||[]).map(p=>{
+    const prev=old?.downId===frame.downId?old.players?.find(v=>v.n===p.n&&v.d===p.d):null
+    return {...p,x:prev?prev.x+(p.x-prev.x)*u:p.x,y:prev?prev.y+(p.y-prev.y)*u:p.y,heading:prev?prev.heading+Math.atan2(Math.sin(p.heading-prev.heading),Math.cos(p.heading-prev.heading))*u:p.heading}
+   }).sort((a,b)=>a.x-b.x)
+   onlineUniforms(team,def,()=>{
+    for(let p of list){
+     if(p.x>maxX)continue
+     const [x,y]=project(p.x,p.y),scale=k(p.x)/23
+     if(x<bx-55||x>bx+bw+55||y<by||y>by+bh+45)continue
+     const held=!p.d&&p.n===frame.carrier&&frame.ball?.held
+     if(held){g.beginPath();g.ellipse(x,y,19*scale,7*scale,0,0,7);g.lineWidth=2;g.strokeStyle='#f6dc62';g.stroke()}
+     onlinePlayer(p,x,y,scale,(p.heading??(p.d?Math.PI:0))+Math.PI,{...p,elapsed:frame.elapsed})
+     if(held)football(x+13*scale,y-47*scale,28*scale,-.7)
+    }
+   })
+   if(frame.ball&&!frame.ball.held){
+    const b=frame.ball,o=old?.downId===frame.downId?old.ball:null,x=o?o.x+(b.x-o.x)*u:b.x,y=o?o.y+(b.y-o.y)*u:b.y,z=o?o.z+(b.z-o.z)*u:b.z
+    if(x<=maxX){const [xx,yy]=project(x,y),s=k(x);oval(xx,yy,s*.3,s*.12,'#0d171e66');football(xx,yy-(1.3+z)*s*.8,Math.max(21,s*1.35),-.4+(b.spin||0)*.08,b.spin||0)}
+   }
+  }
+ }
+ if(f.weather?.lighting==='night')rect(bx,by,bw,bh,'#10223a28')
+ g.restore();g.strokeStyle='#d5e6e0';g.lineWidth=2;g.strokeRect(bx,by,bw,bh)
+ panel(bx+12,by+12,191,32,'#0f2332df');bit('DEFENSE CAM',bx+108,by+28,1.8,sun)
+}
+
 function renderOnlineDefense(){
  let room=online.room,frame=room?.frame,st=room?.state,off=room?.active??0,a=onlineTeamInfo(0),b=onlineTeamInfo(1)
  rect(0,0,1440,900,night);buttons=[]
@@ -4575,27 +4760,19 @@ function renderOnlineDefense(){
   arcadeButton(515,525,410,80,'MAIN MENU',onlineLeave,steel,white,3);return
  }
  const team=off===0?a:b,def=off===0?b:a
- const bx=105,by=170,bw=825,bh=485,fx=x=>bx+(x+10)/120*bw,fy=y=>by+y/53.3*bh
- rect(bx,by,bw,bh,'#326c41');rect(bx,by,bw/12,bh,team.c);rect(bx+bw*11/12,by,bw/12,bh,team.c)
- for(let i=0;i<=100;i+=5){let x=fx(i);stroke(x,by,x,by+bh,'#e9eedc',i%10===0?2:1);if(i%10===0&&i>0&&i<100)text(Math.min(i,100-i),x,by+20,13)}
- if(frame){
-  stroke(fx(frame.spot),by,fx(frame.spot),by+bh,'#76d7ff',3);stroke(fx(frame.line),by,fx(frame.line),by+bh,sun,3)
-  const u=clamp((Date.now()-online.frameAt)/200,0,1),old=online.previousFrame;
-  for(let p of frame.players||[]){const prev=old?.players?.find(v=>v.n===p.n&&v.d===p.d);const t=p.d?def:team,x=fx(prev&&old.downId===frame.downId?prev.x+(p.x-prev.x)*u:p.x),y=fy(prev&&old.downId===frame.downId?prev.y+(p.y-prev.y)*u:p.y);oval(x+2,y+3,9,6,'#12202c99');oval(x,y,8,8,t.c);oval(x,y-2,5,5,t.a);text(p.n,x,y+11,11,white)}
-  if(frame.ball)oval(fx(frame.ball.x),fy(frame.ball.y)-frame.ball.z*2,4,3,'#5c2f18')
- }
- bit(team.name+' ON OFFENSE',515,133,3,white)
+ onlineReverseField(frame,team,def)
+ bit(def.name+' DEFENSE  /  '+team.name+' OFFENSE',493,133,2.7,white,'center',910)
  bit(frame?(['','1ST','2ND','3RD','4TH'][frame.down]||'')+' & '+Math.max(0,frame.line-frame.spot)+' / '+Math.ceil(frame.pc)+' PLAY CLOCK':'WAITING FOR SNAP',515,700,3,sun)
  bit(frame?.phase==='break'?frame.msg:frame?.phase==='ready'?'PRE SNAP / '+(frame.scheme||'BASE'):frame?.phase?.toUpperCase()||'KICKOFF',515,750,3,white,'center',790)
  if(frame?.phase==='break')bit(frame.detail||'',515,785,2,white,'center',790)
  panel(965,120,452,745,'#182943');bit('DEFENSIVE COORDINATOR',1191,155,2.6,sun,'center',410)
- const elig=frame?.phase==='ready'&&room.active!==online.seat&&!room.call&&!online.pendingCall&&Date.now()-frame.readyAt<7500
- let deadline=frame?Math.max(0,Math.ceil((frame.readyAt+6500-Date.now())/1000)):0
- bit(elig?'CALL CLOCK '+deadline:room.call&&frame?.phase==='ready'?'CALL LOCKED':'LIVE BROADCAST',1191,192,2.5,white)
+ const elig=frame?.phase==='ready'&&room.active!==online.seat&&!room.call&&!online.pendingCall&&onlineNow()-frame.readyAt<ONLINE_CALL_MS
+ let deadline=frame?Math.max(0,Math.ceil((frame.readyAt+ONLINE_CALL_MS-onlineNow())/1000)):0
+ bit(elig?'CALL CLOCK '+deadline:room.call&&frame?.phase==='ready'?'CALL LOCKED':frame?.phase==='ready'?'BASE DEFENSE':'LIVE BROADCAST',1191,192,2.5,white,'center',406)
  bit('COVERAGE',986,234,2,white,'left')
- coverageCalls.forEach((name,i)=>arcadeButton(982,255+i*49,418,43,name,()=>{if(elig)online.coverage=name},online.coverage===name?green:steel,online.coverage===name?night:white,2))
+ coverageCalls.forEach((name,i)=>arcadeButton(982,255+i*49,418,43,name,()=>{if(elig)online.coverage=name},(room.call?.coverage??online.coverage)===name?green:steel,(room.call?.coverage??online.coverage)===name?night:white,2))
  bit('FRONT / FOCUS',986,521,2,white,'left')
- frontCalls.forEach((name,i)=>arcadeButton(982,540+i*49,418,43,name,()=>{if(elig)online.focus=name},online.focus===name?green:steel,online.focus===name?night:white,2))
+ frontCalls.forEach((name,i)=>arcadeButton(982,540+i*49,418,43,name,()=>{if(elig)online.focus=name},(room.call?.focus??online.focus)===name?green:steel,(room.call?.focus??online.focus)===name?night:white,2))
  if(elig)arcadeButton(982,752,418,54,'LOCK DEFENSE',onlineDefend,sun,night,2.5)
  else bit(room.call?room.call.coverage+' / '+room.call.focus:'STAND BY FOR NEXT DOWN',1191,779,1.9,sun,'center',406)
  arcadeButton(28,826,225,48,'LEAVE MATCH',()=>{if(confirm('Leave this online match?'))onlineLeave()},steel,white,2)
@@ -4794,7 +4971,7 @@ function drawFaces(d){
 
 
 </script><script>
-function formationKeep(){let left=pc,z=zone,running=gameClockRunning;formation();pc=left;zone=z;gameClockRunning=running}
+function formationKeep(){let left=pc,z=zone,running=gameClockRunning;formation();pc=left;if(!onlineActive())zone=z;gameClockRunning=running}
 function pos(e){let r=C.getBoundingClientRect();mx=(e.clientX-r.left)*1440/r.width;my=(e.clientY-r.top)*900/r.height}
 C.onpointerdown=e=>{
  if(!ac&&window.AudioContext)ac=new AudioContext()
