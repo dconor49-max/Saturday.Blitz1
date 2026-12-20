@@ -2420,6 +2420,14 @@ function burst(x,y,n,party=false){
 }
 function coachPan(t,team,toss){
  if(t<.38)return
+ coachPixels??=pixelSheet(360,225)
+ const output=g
+ try{g=coachPixels.getContext('2d');g.setTransform(.25,0,0,.25,0,0);g.clearRect(0,0,1440,900);coachScene(t,team,toss)}
+ finally{g=output}
+ g.save();g.imageSmoothingEnabled=false;g.drawImage(coachPixels,0,0,1440,900);g.restore()
+}
+function coachScene(t,team,toss){
+ if(t<.38)return
  const slide=smoothPose(clamp((t-.38)/.45,0,1)),u=clamp((t-.87)/.92,0,1),kick=Math.max(0,sin(u*2*Math.PI)),anger=sin(Math.PI*u)
  g.save();g.translate(1440*(1-slide),0)
  rect(0,0,1440,900,'#354559');onlineStand(0,0,1440,9,44,team,H||team)
@@ -2617,28 +2625,33 @@ function buildBowl(prep=false){
    let width=Math.hypot(inner[j].x-inner[i].x,inner[j].y-inner[i].y)
    let p={student:prep?i>=9&&i<=11:i>=49&&i<=55,vertices,kind:levels[level].kind,level,i,depth:vertices.reduce((n,p)=>n+p.x,0)/4,width}
    if(p.kind==='seats'){
-    let r=noiseStream(3003+level*631+i*123),rows=2,cols=Math.max(2,Math.round(width/(prep?.68:.54)))
+    let r=noiseStream(3003+level*631+i*123),rows=2,cols=Math.max(2,Math.round(width/(prep?.68:.66)))
     p.fans=[]
     for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
      if(r()<(prep?.53:.009)||i%4===0&&col===0)continue
-     let t=(col+.5+(r()-.5)*.27)/cols,u=(row+.63)/rows
+     let t=(col+.5+(r()-.5)*.12)/cols,u=(row+.63)/rows
      let a=inner[i],b=inner[j],c=outer[i],d=outer[j]
      let coord=k=>(a[k]+(b[k]-a[k])*t)*(1-u)+(c[k]+(d[k]-c[k])*t)*u
      p.fans.push({along:(i+t)/inner.length,x:coord('x'),y:coord('y'),z:coord('z')-.12,variant:Math.floor(r()*48),frame:Math.floor(r()*4),size:.9+r()*.16})
     }
     p.fans.sort((a,b)=>b.x-a.x||b.z-a.z)
    }
-   panels.push(p)
+   p.farX=Math.max(...vertices.map(v=>v.x));p.screen=vertices.map(()=>[0,0]);panels.push(p)
   }
  }
  panels.sort((a,b)=>b.depth-a.depth||b.level-a.level)
  return {levels,rings,panels,outer:levels.at(-1)}
 }
 function drawBowlPanel(p,from){
- if(Math.max(...p.vertices.map(v=>v.x))<from)return
- // Ground projection uses the same camera as the field and the athletes.
- let q=p.vertices.map(v=>ground(v.x,v.y,v.z)),xs=q.map(a=>a[0]),ys=q.map(a=>a[1])
- if(Math.max(...xs)<-8||Math.min(...xs)>1448||Math.max(...ys)<75||Math.min(...ys)>912)return
+ if(p.farX<from)return
+ const q=p.screen
+ let mask=15
+ for(let j=0;j<4;j++){
+  const v=p.vertices[j],k=scaleAt(v.x)
+  const x=q[j][0]=720+(v.y-lane)*k,y=q[j][1]=663-((v.x-cam)*.49+v.z*.82)*k
+  mask&=(x < -8?1:x>1448?2:0)|(y<75?4:y>912?8:0)
+ }
+ if(mask)return
  let kind=p.kind
  if(kind!=='seats'){
   let color=kind==='wall'?'#243746':kind==='fascia'?H.c:kind==='walk'?'#919c9b':'#5e6b75'
@@ -2664,12 +2677,15 @@ function drawBowlPanel(p,from){
  let frame=Math.floor(stamp*4)
  for(let f of p.fans){
   if(f.x<from)continue
-  let k=scaleAt(f.x),[x,y]=ground(f.x,f.y,f.z)
+  let k=scaleAt(f.x),x=720+(f.y-lane)*k
+  if(x< -24||x>1464)continue
+  let y=663-((f.x-cam)*.49+f.z*.82)*k
+  if(y<60||y>945+k*1.5)continue
   const wave=waveHeight(f.along),hype=p.student||stamp<cheerUntil
   const hop=p.student&&down>=3?.38*Math.max(0,sin(stamp*8)):hype?Math.max(0,sin(stamp*(p.student?10:8)+f.frame*.64+f.along*16))*.34:0
   const atlas=wave>.25?waveFans[+p.student]:p.student?studentFans[(Math.floor(stamp*9)+f.frame)%4]:bleachers[(frame+f.frame)%4]
   fanSprite(atlas,f.variant,x,y-k*(wave*.62+hop),k*f.size)
-  if(k>2&&f.variant%9===0&&(hype||down>=3||sin(stamp*.55+f.along*5)>.55)){
+  if(k>4&&f.variant%13===0&&(hype||down>=3||sin(stamp*.55+f.along*5)>.55)){
    const a=stamp*8+f.frame,b=y-k*(1.25+hop+wave*.62),tx=x+k*.46*cos(a),ty=b+k*.38*sin(a)
    stroke(x,b+.18*k,tx,ty,H.a,Math.max(1,k*.09))
    stroke(tx,ty,tx+.42*k*sin(a),ty-.39*k*cos(a),f.variant%2?white:H.a,Math.max(1,k*.16))
@@ -2866,7 +2882,18 @@ function menuLawn(ctx){
  ctx.drawImage(lawn,0,274)
 }
 
+let stadiumCache,lastView
 function stadium(from){
+ if(phase!=='ready'&&phase!=='break')return paintStadium(from)
+ const key=[H.id,A.id,cam,lane,zoom,from,lighting,snow,rain,side,score[0],score[1],!!returns,down,Math.floor(stamp*10)].join('/')
+ if(key!==lastView){
+  stadiumCache??=pixelSheet(1440,900)
+  const output=g
+  try{g=stadiumCache.getContext('2d');paintStadium(from);lastView=key}finally{g=output}
+ }
+ g.drawImage(stadiumCache,0,0)
+}
+function paintStadium(from){
  if(hostId!==H.id){bleachers=Array.from({length:4},(_,i)=>buildFans(i));studentFans=Array.from({length:4},(_,i)=>buildFans(i,true));waveFans=[buildFans(0,false,true),buildFans(0,true,true)];hostId=H.id}
  const prep=!!H.prep
  if(prep&&!bowlMeshPrep)bowlMeshPrep=buildBowl(true)
@@ -3406,6 +3433,10 @@ function sprite(b,armsOnly=false){
   let swing=block?0:smoothPose(.5+.5*s*cos(cycle))*run
   let knee=[s*(9+crouch*6)*stance+side*stride*10,hip*.53-3-facing*stride*4-swing*5-hurdle*10]
   let foot=[s*(10+crouch*6)*stance+side*stride*16,-4-facing*stride*8-swing*10-lift*(s>0?14:4)-hurdle*(s>0?23:8)]
+  if(p.boot&&s===-1){
+   let a=p.boot*1.62;knee=[-7-19*sin(a),hip+19*cos(a)]
+   foot=[knee[0]-21*sin(a),knee[1]+21*cos(a)]
+  }
   segment(knee,foot,8.7,t.c);segment(blend2(knee,foot,.53),foot,8,'#e4e5de',false)
   if(dance){
    let t=dance.t,h=sin(t*12+s*M.PI*.5),liftDance=M.max(0,h)
@@ -3491,6 +3522,7 @@ function sprite(b,armsOnly=false){
   }else if(held&&(s===1||p===qb&&phase==='pass'&&!qbRun)){
    hand=[lean+(p===qb&&phase==='pass'&&!qbRun?10+s*6:14),neck+15]
   }else if(own&&arm)hand=[-42,neck-6]
+  if(p.wrapHands){hand=blend2(hand,[-29,neck+8+s*8],p.wrapHands);elbow=blend2(start,hand,.47);elbow[1]+=7}
   segment(start,elbow,9.2,skin);segment(start,blend2(start,elbow,.48),10.6,c,false)
   segment(elbow,hand,7.4,skin)
   segment(blend2(elbow,hand,.6),blend2(elbow,hand,.73),8.2,'#e3e1d6',false)
@@ -4500,10 +4532,48 @@ function athleteScale(height,weight){
  const h=clamp(height||72,64,82)/72
  return [h*clamp((weight||190)/190,.78,1.3),h]
 }
+let menuPaint=0,titleStart=performance.now(),titleStill,titlePark,titleReel,coachPixels
+function pixelSheet(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+function titlePlay(ctx,act,u){
+ const saved=g,oldAir=air
+ titleReel??=pixelSheet(160,160)
+ const ease=(a,b)=>smoothPose(clamp((u-a)/(b-a),0,1))
+ const run=ease(.04,.44),drop=ease(.49,.76),rise=Math.sin(Math.PI*ease(.16,.68))
+ g=titleReel.getContext('2d');g.clearRect(0,0,160,160)
+ try{
+ onlineUniforms({...teams[0],c:'#155bb9',a:'#b9efff',id:'S'},{...teams[1],c:'#ab2434',a:'#ffc457'},()=>{
+ const draw=(x,y,side,extra={},def=false)=>{
+ const p={n:def?3:7,d:def,skin:complexions[2],stride:u*17,motion:0,...extra.player}
+ sprite({p,x,y,k:1.28,front:true,facing:-.72,side,angle:0,fall:0,hurdle:0,lift:0,crouch:0,reach:0,...extra})
+ }
+ if(!act){
+ const x=100-26*run,y=146-18*rise,r=ease(.16,.42)-ease(.46,.72),t=1-ease(.04,.42)
+ draw(x,y,-.42,{lift:rise,reach:r,player:{motion:1-run}})
+ football(x-3-95*t,y-1.28*(51+46*r+7*rise)-60*t+43*t*t,48,.23,u*26)
+ }else if(act===1){
+ const t=clamp((u-.48)*4,0,1),w=ease(.26,.48)
+ air={t:u<.48?-.17*(1-w):Math.min(.28,(u-.48)*1.1)}
+ draw(85,145,-.35,{throwing:true,crouch:.36*(1-w)})
+ football(85+.96*(23-21*w)-107*t,145-1.28*(81+16*w)-55*t+28*t*t,46,-.42+.52*t,u*29)
+ }else if(act===2){
+ const swing=ease(.27,.56)-ease(.63,.92),t=clamp((u-.426)*3.5,0,1)
+ draw(106-20*run,144,-.85,{player:{boot:swing,motion:1-run},angle:.12*swing})
+ football(61-87*t,139-133*t+46*t*t,42,-1.2-8*t)
+ }else{
+ const y=144-19*drop,a=-1.42*drop
+ draw(34+32*run-39*drop,y,.64,{angle:a,player:{motion:1-drop}},true)
+ football(46+32*run-39*drop+64*Math.sin(a),y-64*Math.cos(a),43,-.85+a)
+ draw(138-43*run-45*drop,y-16*drop,-.8,{angle:a-.24*run*(1-drop),crouch:.68*run,player:{motion:1-drop,wrapHands:run}})
+ }
+ })
+ }finally{g=saved;air=oldAir}
+ ctx.drawImage(titleReel,365,28,320,320)
+}
+
 function paintArcade(canvas,opening,d,career=false){
  if(canvas.width!==2112){canvas.width=2112;canvas.height=1152}
  canvas.getContext('2d').setTransform(3,0,0,3,0,0)
- const ctx=canvas.getContext('2d'),ink='#08122b',paper='#fff4c5',sun='#ffda63',t=teams[d?.team??1]
+ let ctx=canvas.getContext('2d'),ink='#08122b',paper='#fff4c5',sun='#ffda63',t=teams[d?.team??1]
  const rect=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))}
  function mix(a,b,f){return '#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-f)+parseInt(b.slice(i,i+2),16)*f).toString(16).padStart(2,'0')).join('')}
  let pixelMode=false
@@ -4686,12 +4756,16 @@ function paintArcade(canvas,opening,d,career=false){
   return
  }
  if(opening){
+  const seconds=performance.now()/1000
+  const output=ctx
+  if(!titlePark){
+  titlePark=pixelSheet(704,384);ctx=titlePark.getContext('2d')
   // Winter night under the lights.
   let seed=93,rng=()=>((seed=seed*16807%2147483647)/2147483647)
   for(let j=0;j<64;j++)rect(0,j*4,704,4,j<33?mix('#050f32','#103e7b',j/33):mix('#103e7b','#72c9f5',(j-33)/31))
   for(let i=0;i<120;i++)rect(rng()*704,rng()*110,1,1,'#fff6ca94')
   for(let i=0;i<42;i++)rect(rng()*704,128+rng()*87,20+rng()*88,2+rng()*4,'#a5dcff23')
-  const seconds=performance.now()/1000
+
   for(let i=-27;i<=27;i++){let w=Math.sqrt(729-i*i);rect(350-w,83+i,w*2,1,'#e5f7ff')}
   for(let i=0;i<54;i++){
    let x=i*13,y=6+6*Math.sin(i*.45)
@@ -4726,73 +4800,40 @@ function paintArcade(canvas,opening,d,career=false){
   }
   for(let y of [278,288,306,336,379])rect(0,y,704,1+(y-270)/35,'#d9f4ff')
   for(let i=0;i<900;i++)rect(rng()*704,275+rng()*110,2,1,'#0d1b332b')
+  ctx=output
+  }
+  ctx.save();ctx.imageSmoothingEnabled=false;ctx.drawImage(titlePark,0,0)
+  for(let i=0;i<54;i++)if(Math.sin(seconds*3+i)>.18)rect(i*13-3,4+6*Math.sin(i*.45),11,11,'#fff4ce36')
+  let seed=93,rng=()=>((seed=seed*16807%2147483647)/2147483647)
+  if(!titleStill){
+   titleStill=pixelSheet(147,162);ctx=titleStill.getContext('2d');ctx.scale(.86,.86);ctx.translate(-19,-10)
+  const kit='#1356ac',shade='#092754',gold='#b9efff'
   function limb(x,y,u,v,w,c){
    for(let j=0;j<=40;j++)rect(x+(u-x)*j/40-w/2,y+(v-y)*j/40-w/2,w,w,c)
   }
   function tube(x,y,u,v,w,c,hi){
    limb(x,y,u,v,w+4,ink);limb(x,y,u,v,w,c);limb(x-w*.28,y,u-w*.28,v,w*.24,hi)
   }
-  const sceneTime=seconds/5.6,act=Math.floor(sceneTime)%4,u=sceneTime%1
-  const ease=(a,b)=>smoothPose(clamp((u-a)/(b-a),0,1))
-  const hit=ease(.34,.55),falling=ease(.52,.83),jump=Math.sin(Math.PI*ease(.21,.67))
-  const drawAthlete=(cx,base,flip,other=false)=>{
-   const tackle=act===3,kick=act===2,pass=act===1
-   const rise=act===0?19*jump:0
-   const load=ease(.12,.38)-ease(.4,.6),release=ease(.39,.55),rest=ease(.65,.94)
-   const swing=ease(.34,.59)-rest
-   const reach=ease(.15,.415)-ease(.44,.71)
-   const lean=tackle?(.2+hit*.26+falling*.91)*(other?-1:1):pass?-.15*load+.23*(release-rest):kick?-.18*swing:.09*reach
-   ctx.save();ctx.translate(cx,base-13);ctx.scale(flip*1.45,1.45)
-   ctx.translate(0,-72-rise+Math.sin(seconds*3)*1.2+(tackle?falling*52:0))
-   ctx.rotate(-lean);ctx.translate(-90,-118)
-   const kit=other?'#b42b43':'#1356ac',shade=other?'#691932':'#092754',gold=other?'#ffca69':'#b9efff'
-   function leg(x,k,y,f,h){
-    tube(x,119,k,y,17,'#c9d2df',paper);limb(x+4,117,k+5,y-2,3,kit)
-    tube(k,y,f,h,11,shade,kit);tube(f,h,f-13,h+2,8,ink,gold)
-   }
-   function arm(x,y,e,f,a,b){
-    tube(x,y,e,f,14,'#a35135','#ec995f');tube(e,f,a,b,11,'#be6941','#f7ad78')
-    tube(a,b,a-4,b-4,8,ink,paper)
-   }
-   function pig(x,y,angle){
-    ctx.save();ctx.globalAlpha*=clamp((ctx.getTransform().a*x+ctx.getTransform().c*y+ctx.getTransform().e-1000)/105,0,1);ctx.translate(x,y);ctx.rotate(angle+.76);ball(-15,-14,2.15);ctx.restore()
-   }
-   leg(105,115+10*jump,148,122+15*jump,181-27*jump)
-   const gx=52-47*reach,gy=93-67*reach
-   if(tackle)arm(112,74,81,92,other?56:24,other?99:76)
-   else if(!act)arm(111,73,65-13*reach,83-42*reach,gx+6,gy-6)
-   else arm(109,74,87,89,49-25*release,89-13*load)
-   if(kick){
-    const angle=.38+.68*load-1.84*swing
-    const k=78+34*Math.sin(angle),y=119+34*Math.cos(angle)
-    const shin=angle+.92*load+.23*(1-swing)
-    leg(78,k,y,k+34*Math.sin(shin),y+34*Math.cos(shin))
-    if(u<.76){const t=Math.max(0,(u-.455)/.305);pig(50-121*t,181-237*t+62*t*t,-1.4-9*t)}
-   }else leg(80,59-11*jump,148-15*jump,63+15*jump,185-18*jump)
-     sprite(51,54,4,'....kkkkkkkkkkk.../..kkccccccccccckk./.kcaacccccccccaack/kcccacccccccccccack/kcccacccccccccccack/kcccaacccccccccaack/.krrrccccccccccrrk/..kkkcccccccccrkk/...krrccccccccrk/....krrcccccccrk/....krrcccccccrk/.....krrccccccrk/.....krrccccccrk/.....krrrcccccrk/......krrrrrrrkk/......kwwwwaywwk/......kkkkkkkkkk',{c:kit,r:shade,a:gold})
-   label(other?'3':'7',86,87,4.2,paper,35,.2,.55)
-   helmet(115,12,{c:kit,a:gold,id:other?'R':'S'},true,1.4)
-   if(!act){
-    const t=Math.max(0,1-u/.415)
-    pig(gx-4-121*t,gy-4-117*t+62*t*t,.34-.56*t)
-    arm(61,73,34-9*reach,105-48*reach,gx,gy+6)
-   }else if(pass){
-    const wind=load*(1-release),follow=release-rest
-    const x=49+102*wind-56*follow,y=95-65*wind-51*follow+33*ease(.56,.68)*(1-rest)
-    arm(63,72,48+86*wind-14*follow,101-36*wind-46*follow,x,y)
-    const t=Math.max(0,(u-.55)/.22)
-    if(t<1)pig(x-5-154*t,y-10-146*t+72*t*t,-.34+.46*t-.64*wind)
-   }else if(kick)arm(61,74,35+38*swing,91,23+87*swing,113-19*swing)
-   else if(other){pig(57,91,-.45);arm(61,76,36,105,65,100)}
-   else arm(61,73,27,91-10*hit,14-26*hit,106-15*hit)
-   ctx.restore()
+  tube(109,118,144,146,18,'#b9b8bf',paper);tube(144,146,165,121,12,shade,kit)
+  tube(165,119,176,130,10,ink,gold)
+  tube(106,69,138,89,17,shade,kit);tube(139,89,121,114,12,'#a84c36','#de8653')
+  tube(100,119,63,134,21,'#e0dfd4','#fffbe8');limb(96,112,62,126,4,kit)
+  tube(62,139,79,172,14,shade,kit);tube(81,171,87,184,10,paper,'#ffffff')
+  tube(87,185,65,187,9,ink,gold)
+  sprite(51,54,4,'....kkkkkkkkkkk.../..kkccccccccccckk./.kcaacccccccccaack/kcccacccccccccccack/kcccacccccccccccack/kcccaacccccccccaack/.krrrccccccccccrrk/..kkkcccccccccrkk/...krrccccccccrk/....krrcccccccrk/....krrcccccccrk/.....krrccccccrk/.....krrccccccrk/.....krrrcccccrk/......krrrrrrrkk/......kwwwwaywwk/......kkkkkkkkkk',{c:kit,r:shade,a:gold})
+  label('7',82,87,4.5,paper,36,.2,.8)
+  tube(54,77,32,105,14,'#a35135','#ec995f')
+  tube(32,104,64,101,14,'#be6941','#f7ad78')
+  ball(36,77,2.3);tube(58,103,68,93,9,ink,paper)
+  helmet(104,15,{c:kit,a:gold,id:'S'},true,1.45)
+
+   ctx=output
   }
-  ctx.save();ctx.globalAlpha=Math.min(ease(0,.065),1-ease(.93,1))
-  const contact=act===3,approach=ease(.04,.42)
-  const center=contact?622-59*approach-16*falling:535
-  rect(center-80,338,155,7,'#071a2d88')
-  if(contact){rect(387,338,133,7,'#071a2d88');drawAthlete(403+41*approach-24*falling,354,-1,true)}
-  drawAthlete(center,354,1)
+  const age=(performance.now()-titleStart)/1000,u=(age%60-56)/4
+  const fade=u<0?0:Math.min(1,u*10,(1-u)*10)
+  rect(432,348,201,7,'#071a2d88')
+  if(fade<1){ctx.globalAlpha=1-fade;ctx.drawImage(titleStill,389,31+Math.round(Math.sin(seconds*2.1)*3),294,324)}
+  if(fade>0){ctx.globalAlpha=fade;titlePlay(ctx,Math.floor(age/60)%4,u)}
   ctx.restore()
   label('COLLEGE FOOTBALL',182,36,2,sun)
   for(let [word,y,size,color,w] of [['SATURDAY',80,7,paper,290],['BLITZ',163,11,'#81ddff',309]]){
@@ -5388,7 +5429,7 @@ const meterBar=(v,color='#5edcbb')=>'<div class="track"><div style="width:'+clam
 function deskOpen(name='Hub',section='Home'){
  if(!desk)return
  // Online team selection is independent of the local Dynasty save.
- paused=false;settingsOpen=false;keys={};aim=null;leagueGame=false;gloryGame=false;phase='desk';screenName=name;tab=section;filterPos='All';desk.hidden=false;desk.scrollTop=0;drawDesk()
+ paused=false;settingsOpen=false;keys={};aim=null;leagueGame=false;gloryGame=false;phase='desk';if(name==='Main'&&screenName!=='Main')titleStart=performance.now();screenName=name;tab=section;filterPos='All';desk.hidden=false;desk.scrollTop=0;drawDesk()
 }
 function hideDesk(){if(desk)desk.hidden=true}
 let stadiumArt,focusId
@@ -5642,6 +5683,6 @@ function frame(now){
  render();requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
-setInterval(()=>{if(screenName==='Main'&&!desk.hidden){let c=desk.querySelector('.arcade canvas');if(c)paintArcade(c,true,dyn)}},40)
+setInterval(()=>{if(screenName==='Main'&&!desk.hidden&&!document.hidden&&((performance.now()-titleStart)%60000>=56000||performance.now()-menuPaint>=96)&&(menuPaint=performance.now())){let c=desk.querySelector('.arcade canvas');if(c)paintArcade(c,true,dyn)}},40)
 
 </script>
